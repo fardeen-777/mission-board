@@ -122,7 +122,7 @@ tr:last-child td{border-bottom:0}
 .toast{position:fixed;left:50%;bottom:28px;transform:translateX(-50%);z-index:40;pointer-events:none;background:var(--ink);color:var(--canvas);padding:12px 20px;border-radius:10px;font-weight:600;box-shadow:0 8px 24px rgba(8,16,32,.3);animation:tin 2.4s ease forwards}
 @keyframes tin{0%{opacity:0;transform:translate(-50%,8px)}10%,85%{opacity:1;transform:translate(-50%,0)}100%{opacity:0}}
 @media (max-width:820px){
- .shell{grid-template-columns:1fr}
+ .shell{grid-template-columns:minmax(0,1fr)}
  .side{flex-direction:row;flex-wrap:wrap;align-items:center;gap:10px;padding:12px 14px}
  .nav{display:flex;order:3;width:100%;overflow-x:auto;gap:4px}
  .nav-item{white-space:nowrap;border-left:0;border-bottom:3px solid transparent;border-radius:8px 8px 0 0}
@@ -132,6 +132,32 @@ tr:last-child td{border-bottom:0}
  .main{padding:18px 14px 32px}
  .two{grid-template-columns:1fr}.kv{grid-template-columns:1fr}
 }
+</style>
+<style>
+.subtabs{display:flex;gap:6px;margin:0 0 16px}.subtabs button{border:1px solid var(--line2);background:var(--surface);padding:7px 14px;border-radius:8px;cursor:pointer;font-weight:600;color:var(--text2)}
+.subtabs button[aria-pressed=true]{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+.asline{font-size:12px;color:var(--text2);margin-top:8px}
+.as{display:grid;gap:14px}.as-top{margin:0}.as-month{display:flex;align-items:center;gap:10px;font-weight:600}.as-month select{width:auto;min-width:220px}
+.as-how{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:12px 14px;font-size:13px;color:var(--text2)}
+.as-det{display:grid;grid-template-columns:130px 1fr 170px 1fr;gap:8px 12px;align-items:center;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:14px}
+.as-det .lab{font-size:13px;color:var(--text2);font-weight:600}
+.ro{padding:8px 11px;border-radius:8px;background:var(--canvas);min-height:38px;white-space:pre-wrap;font-size:14px}.ro.big{min-height:60px}
+.as-bar{color:#fff;font-weight:700;padding:9px 14px;border-radius:8px;font-size:14px;background:#1F3864}.as-bar.b{background:#2F5597}.as-bar.c{background:#C55A11}
+.main:has(.as){max-width:1320px}.as-tbl th,.as-tbl td,.as-rub th,.as-rub td,.as-sum th,.as-sum td{white-space:normal}.as-tbl{min-width:900px}.as-tbl th.hs,.as-sum th.hs{color:#2F5597}.as-tbl th.hc,.as-sum th.hc{color:#C55A11}
+.as-tbl td{vertical-align:top;font-size:13px}.as-tbl td.c,.as-sum td.c{text-align:center}.as-tbl .look{color:var(--text2);font-size:12px;margin-top:2px}.as-tbl td.crit{min-width:190px}.as-tbl td.cm{min-width:150px;color:var(--text2)}
+.as-tbl td.self{background:color-mix(in srgb,#2F5597 8%,transparent)}.as-tbl td.supv{background:color-mix(in srgb,#C55A11 9%,transparent)}
+.as-tbl select.sc{width:122px;padding:6px 8px;font-weight:700}.as-tbl select.sc.low,.scv.low{color:#C00000}.scv{font-weight:700;font-size:15px}
+.as-tbl td.gap{font-weight:700}.as-tbl td.gap.hi{background:#F8CBAD;color:#C00000}
+.as-sumwrap{max-width:640px}.as-sum{width:100%;border-collapse:collapse;background:var(--surface);border:1px solid var(--line);border-radius:10px;overflow:hidden}.as-sum th,.as-sum td{padding:8px 12px;border-bottom:1px solid var(--line);font-size:14px;text-align:left}.as-sum th.hs,.as-sum th.hc{text-align:center}.as-sum td.hi2{font-weight:700;color:#C00000;font-size:16px}
+.as-item{display:grid;gap:5px}.as-lab{font-weight:700;font-size:14px;color:#2F5597}.as-lab.c{color:#C55A11}
+.as-ta{min-height:110px;background:color-mix(in srgb,#2F5597 8%,var(--surface))}.as-ta.c{background:color-mix(in srgb,#C55A11 9%,var(--surface))}
+.as-sign{display:grid;grid-template-columns:1fr 1fr;gap:12px}.as-actions{margin:0}.as-printhead{display:none}
+.as-rub{min-width:1500px}.as-rub td,.as-rub th{vertical-align:top;font-size:12px;min-width:120px}.as-rub td:nth-child(1),.as-rub th:nth-child(1){min-width:30px}
+@media (max-width:760px){.as-det{grid-template-columns:1fr}.as-sign{grid-template-columns:1fr}}
+@page{size:A4 landscape;margin:8mm}
+@media print{.side,.pagehead,.as-top,.as-actions,.back,.subtabs,.toast,.msg{display:none!important}.shell{display:block}.main{padding:0;max-width:none}body{background:#fff;font-size:11px}
+ .as-printhead{display:block;margin-bottom:8px}.as-how{display:none}.as-bar,.as-tbl td.gap.hi,.as-tbl td.self,.as-tbl td.supv{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+ .as-tbl{min-width:0}.as-bar.b{break-before:page}.as-bar.c{break-before:page}.tblwrap{overflow:visible}.as-ta{min-height:80px;border:1px solid #999}.as-tbl select.sc{border:0;appearance:none;background:none}}
 </style>
 </head>
 <body>
@@ -249,6 +275,119 @@ function memberScores(items,now){
 const f1=x=>x===null||x===undefined?"n/a":(Math.round(x*10)/10).toFixed(1);
 </script>
 <script>
+/* ===== Monthly soft assessment: rubric (HRM maintains the wording here) and scoring ===== */
+const ASM={
+ scale:[
+  [6,"Exemplary","Consistently outstanding; could be used as a model for others. Reserve for clear evidence, not the default for 'no problems'."],
+  [5,"Strong","Fully meets expectations; at most a minor slip; no supervisor intervention needed."],
+  [4,"Good","Meets most expectations; small gaps that do not affect the outcome; light guidance needed."],
+  [3,"Needs support","Acceptable only after supervisor correction or regular guidance."],
+  [2,"Below expectations","Several shortfalls; supervisor had to step in or redo parts of the work."],
+  [1,"Unacceptable","Unreliable or unusable; work had to be redone or reassigned to someone else."],
+  [0,"Not demonstrated","No evidence this month (e.g. on leave, no relevant work)."]],
+ /* d lists the descriptor for scores 6,5,4,3,2,1,0 in that order, so the index is 6 - score */
+ criteria:[
+  {n:"Job Knowledge",look:"Knows the policies, procedures, systems and tools of the role and applies them correctly.",d:[
+   "Expert knowledge of policies, procedures and tools; colleagues come to them for guidance.",
+   "Full knowledge of all duties and relevant policies; applies them correctly without checking back.",
+   "Good knowledge of most duties; occasional gaps on less frequent tasks, resolved with light guidance.",
+   "Basic knowledge of routine duties; needs regular guidance on policies, procedures or tools.",
+   "Clear gaps in job knowledge; errors arise from not knowing the procedure.",
+   "Lacks the knowledge needed for core duties; cannot work without close instruction.","No basis to rate this month."]},
+  {n:"Task Understanding",look:"Grasps what each assignment requires (purpose, scope, format, deadline) and asks the right questions before starting.",d:[
+   "Grasps the purpose behind every task first time; anticipates what is needed beyond the brief.",
+   "Understands instructions correctly first time; clarifies only genuinely unclear points.",
+   "Usually understands tasks correctly; occasionally needs one clarification or a small change of direction.",
+   "Often needs instructions repeated; output sometimes misses part of what was asked.",
+   "Frequently misreads tasks; work had to be redirected or redone because the requirement was misunderstood.",
+   "Rarely understands what is required even after explanation; output does not match the task.","No basis to rate this month."]},
+  {n:"Quality of Work",look:"Accuracy, completeness and presentation; work is usable without rework.",d:[
+   "Complete, accurate and well presented; work could serve as a template for others.",
+   "Complete and accurate; at most one cosmetic slip; no rework needed.",
+   "Sound work with small errors that do not change any figure or conclusion; one light correction.",
+   "Usable only after supervisor correction; a material error or substantive rework.",
+   "Several errors or incomplete work; supervisor had to redo parts.",
+   "Work unusable or wrong; had to be redone by someone else.","No work submitted to judge."]},
+  {n:"Productivity (Volume of Work)",look:"Handles the assigned workload; amount of output compared with what is expected.",d:[
+   "Completes the full workload and takes on extra assignments without loss of quality.",
+   "Completes the full assigned workload throughout the month.",
+   "Completes most of the workload; a small backlog that is cleared quickly.",
+   "Completes routine work but regularly leaves part of the workload pending.",
+   "Output well below expectations; a significant backlog builds up.",
+   "Very little output; workload had to be reassigned to others.","No basis to rate this month."]},
+  {n:"Timeliness",look:"Meets deadlines and reporting dates; informs in advance when a delay cannot be avoided.",d:[
+   "Meets every deadline, often early, without compromising quality; flags risks well ahead.",
+   "Met all deadlines this month.",
+   "Met nearly all deadlines; any delay was short and communicated in advance.",
+   "Missed some deadlines; delays were not always communicated in advance.",
+   "Frequently late; supervisor had to chase for submissions.",
+   "Deadlines routinely missed, affecting others' work or reporting.","No basis to rate this month."]},
+  {n:"Efficiency (Time & Resources)",look:"Gets work done with minimum wasted time, effort and cost; uses tools (Excel, software, systems) well.",d:[
+   "Finds faster or simpler ways of working (templates, formulas, automation) that others adopt.",
+   "Works efficiently; uses time, tools and resources well with no avoidable waste.",
+   "Generally efficient; some time lost on avoidable steps or rework.",
+   "Takes noticeably longer than needed; uses tools only at a basic level.",
+   "Considerable time wasted through disorganisation, repeated work or poor use of tools.",
+   "Highly inefficient; tasks take far more time and resources than they should.","No basis to rate this month."]},
+  {n:"Planning & Prioritisation",look:"Plans own work, sets the right priorities and handles several tasks at once.",d:[
+   "Plans the month ahead; balances competing tasks smoothly and helps the team plan.",
+   "Plans own work well; sets the right priorities and handles several tasks at once.",
+   "Plans most work; occasionally needs help to re-order priorities.",
+   "Works task by task; needs the supervisor to set priorities.",
+   "Poor planning causes clashes, last-minute rushes or dropped tasks.",
+   "No visible planning; work is disorganised.","No basis to rate this month."]},
+  {n:"Problem Solving & Judgement",look:"Identifies issues, finds workable solutions, decides soundly within own authority and escalates when needed.",d:[
+   "Spots problems early and solves them; proposes changes that stop them recurring.",
+   "Resolves routine problems independently; sound decisions; escalates at the right time.",
+   "Solves most problems; brings unfamiliar issues to the supervisor with a suggested solution.",
+   "Identifies problems but usually needs the supervisor to find the solution.",
+   "Brings problems without analysis, or makes decisions that have to be reversed.",
+   "Does not recognise or avoids problems; poor judgement creates new issues.","No basis to rate this month."]},
+  {n:"Initiative & Ownership",look:"Takes responsibility for own work, follows through without reminders, learns and improves.",d:[
+   "Full ownership; volunteers for extra responsibility and drives improvements unprompted.",
+   "Owns own work; follows through without reminders; admits and fixes own mistakes.",
+   "Reliable on assigned work; takes initiative occasionally.",
+   "Does what is assigned but needs reminders to follow through.",
+   "Needs frequent follow-up; waits for instructions or shifts responsibility.",
+   "Does not take responsibility for own work.","No basis to rate this month."]},
+  {n:"Communication & Teamwork",look:"Keeps the supervisor informed, communicates clearly (written and verbal) and cooperates with colleagues.",d:[
+   "Communicates clearly and proactively at all times; builds strong cooperation across teams.",
+   "Keeps the supervisor informed; clear written and verbal communication; works well with colleagues.",
+   "Communicates adequately; occasional gaps in updates; cooperative.",
+   "Updates only when asked; messages sometimes unclear; cooperation is uneven.",
+   "Frequent misunderstandings or missing updates; friction with colleagues.",
+   "Communication breakdowns affect the work; does not cooperate.","No basis to rate this month."]}
+ ],
+ /* Same cut-offs as the HO appraisal redesign proposal. A proposal, not approved policy. */
+ bands:[[0,"Unsatisfactory"],[2.5,"Needs improvement"],[3.5,"Good"],[4.5,"Very good"],[5.5,"Outstanding"]],
+ sources:[
+  "Quality, Productivity (quantity), Timeliness and Efficiency follow the US Office of Personnel Management's general measures of performance: quality, quantity, timeliness and cost-effectiveness.",
+  "Job Knowledge, Quality of Work, Productivity, Initiative, Planning & Organisation, Communication and Teamwork are the most common factors on published staff appraisal forms.",
+  "Task Understanding was added at HRM's request to judge whether the employee grasps assignments correctly first time.",
+  "Each score is anchored to observable behaviour (Behaviourally Anchored Rating Scale approach), so the same score means the same thing for every supervisor."],
+ partB:[["B1. Work done this month","Main tasks completed and results. Use Enter for a new line; one point per line."],
+        ["B2. Problems or difficulties faced","Where you got stuck, what slowed you down, and why."],
+        ["B3. Support needed from the supervisor","Issues you want the supervisor to solve, decide or arrange (resources, approvals, training, clarity)."]],
+ partC:[["C1. Observations on the month","What you saw of the employee's work and conduct this month, with examples."],
+        ["C2. Feedback on quality of work","Accuracy, completeness and presentation of the work; refer to specific deliverables."],
+        ["C3. Areas of improvement","What should change next month, and how (one point per line)."],
+        ["C4. Strengths","Where the employee is doing well and should continue."]]
+};
+const asmLabel=s=>ASM.scale.find(x=>x[0]===s)[1];
+const asmComment=(k,s)=>(s===undefined||s===null)?"":asmLabel(s)+": "+ASM.criteria[k-1].d[6-s];
+function asmSummary(sc){
+  const v=[1,2,3,4,5,6,7,8,9,10].map(k=>sc[k]).filter(x=>typeof x==="number");
+  if(!v.length)return{count:0,total:null,avg:null,pct:null,band:""};
+  const total=v.reduce((a,b)=>a+b,0),avg=total/v.length;
+  let band="Incomplete: rate all 10";
+  if(v.length===10){band=ASM.bands[0][1];for(const[m,l]of ASM.bands)if(avg>=m)band=l}
+  return{count:v.length,total,avg,pct:avg/6,band};
+}
+/* Positive gaps only: self score above the supervisor's score by 2 or more */
+const asmGap=(self,sup,k)=>(typeof self[k]==="number"&&typeof sup[k]==="number")?self[k]-sup[k]:null;
+const asmDiscuss=(self,sup)=>[1,2,3,4,5,6,7,8,9,10].filter(k=>{const g=asmGap(self,sup,k);return g!==null&&g>=2}).length;
+</script>
+<script>
 /* ===== Supabase connection =====
    The publishable key is public by design: row-level security in the database protects the data.
    Never put the secret / service_role key in this file. */
@@ -260,6 +399,7 @@ let ME=null; // {id, username}
 const uidName={};
 const ck=r=>{if(r.error)throw new Error(r.error.message);return r.data};
 const iso=t=>new Date(t).toISOString();
+const todayStr=()=>{const d=new Date();return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0")};
 const newId=()=>(crypto.randomUUID?crypto.randomUUID():"xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g,c=>{const r=Math.random()*16|0;return(c==="x"?r:(r&3|8)).toString(16)}));
 const supervisorProfile=()=>Object.values(CFG.users).find(u=>u.role==="supervisor");
 
@@ -276,16 +416,17 @@ const api={
   },
   async logout(){await sb.auth.signOut();ME=null},
   async loadAll(){
-    const [pr,tk,as,rt,ms,ex,tm]=await Promise.all([
+    const [pr,tk,as,rt,ms,ex,tm,am]=await Promise.all([
       sb.from("profiles").select("*"),
       sb.from("tasks").select("*"),
       sb.from("task_assignments").select("*"),
       sb.from("quality_ratings").select("*"),
       sb.from("task_messages").select("*").order("created_at"),
       sb.from("task_extensions").select("*").order("created_at"),
-      sb.rpc("task_team")
+      sb.rpc("task_team"),
+      sb.from("assessments").select("*")
     ]);
-    const profiles=ck(pr),tasks=ck(tk),asg=ck(as),ratings=ck(rt),msgs=ck(ms),exts=ck(ex),team=ck(tm)||[];
+    const profiles=ck(pr),tasks=ck(tk),asg=ck(as),ratings=ck(rt),msgs=ck(ms),exts=ck(ex),team=ck(tm)||[],amRows=ck(am)||[];
     CFG.users={};
     for(const k in uidName)delete uidName[k];
     profiles.forEach(p=>{CFG.users[p.username]={id:p.id,name:p.full_name,role:p.role};uidName[p.id]=p.username});
@@ -310,6 +451,11 @@ const api={
     db.tasks=all.filter(t=>t.proposal==="approved");
     db.items=db.tasks.flatMap(t=>t.items);
     db.requests=all.filter(t=>t.proposal!=="approved").sort((a,b)=>b.createdAt-a.createdAt);
+    db.assess=amRows.map(a=>({id:a.id,employee:uidName[a.employee_id]||"?",month:String(a.month).slice(0,7),
+      empCode:a.emp_code||"",designation:a.designation||"",department:a.department||"",supDesignation:a.sup_designation||"",
+      reviewDate:a.review_date||"",self:a.self_scores||{},sup:a.sup_scores||{},
+      b:[a.b1||"",a.b2||"",a.b3||""],c:[a.c1||"",a.c2||"",a.c3||"",a.c4||""],
+      empSigned:a.emp_signed_at?Date.parse(a.emp_signed_at):null,supSigned:a.sup_signed_at?Date.parse(a.sup_signed_at):null}));
     return me.username;
   },
   async createTask(t){
@@ -352,6 +498,19 @@ const api={
     ck(await sb.from("task_assignments").update({deadline_at:iso(extendedDeadline(it,amount,unit))}).eq("id",it.id));
     ck(await sb.from("task_extensions").insert({assignment_id:it.id,amount,unit}));
   },
+  async saveSelf(d,submit){
+    ck(await sb.rpc("save_my_assessment",{p_month:d.month+"-01",p_emp_code:d.empCode,p_designation:d.designation,p_department:d.department,
+      p_scores:d.self,p_b1:d.b[0],p_b2:d.b[1],p_b3:d.b[2],p_submit:!!submit}));
+  },
+  async saveSup(d,sign){
+    const row={employee_id:CFG.users[d.emp].id,month:d.month+"-01",sup_designation:d.supDesignation,review_date:d.reviewDate||null,
+      sup_scores:d.sup,c1:d.c[0],c2:d.c[1],c3:d.c[2],c4:d.c[3]};
+    if(sign){row.sup_signed_at=iso(Date.now());if(!row.review_date)row.review_date=todayStr()}
+    ck(await sb.from("assessments").upsert(row,{onConflict:"employee_id,month"}));
+  },
+  async reopen(d,which){
+    ck(await sb.from("assessments").update(which==="emp"?{emp_signed_at:null}:{sup_signed_at:null}).eq("employee_id",CFG.users[d.emp].id).eq("month",d.month+"-01"));
+  },
   async setQuality(id,on){ck(await sb.from("task_assignments").update({quality_on:on}).eq("id",id))}
 };
 function extendedDeadline(t,amount,unit){
@@ -361,8 +520,8 @@ function extendedDeadline(t,amount,unit){
 </script>
 <script>
 /* ===== State and helpers ===== */
-let db={tasks:[],items:[],requests:[]};
-let S={user:null,tab:"tasks",member:null,drawer:null,err:"",booting:true,banner:""};
+let db={tasks:[],items:[],requests:[],assess:[]};
+let S={user:null,tab:"tasks",member:null,msub:"tasks",amonth:null,draft:null,dirty:false,drawer:null,err:"",booting:true,banner:""};
 const $app=document.getElementById("app");
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const taskById=id=>db.tasks.find(t=>t.id===id)||db.requests.find(t=>t.id===id);
@@ -434,7 +593,7 @@ function scoreTable(items){
 }
 
 /* ===== Shell ===== */
-const TITLES={tasks:"Tasks",requests:"Requests",members:"Members",current:"Current tasks",late:"Late tasks",completed:"Completed tasks",myreq:"My requests",score:"My scores"};
+const TITLES={tasks:"Tasks",requests:"Requests",members:"Members",current:"Current tasks",late:"Late tasks",completed:"Completed tasks",myreq:"My requests",score:"My scores",asm:"Monthly assessment",rubric:"Rubric"};
 function render(){
   if(S.booting){$app.innerHTML=`<div class="login"><div class="login-card">${EMB}<h1>Performance Tracker</h1><p class="hint">Loading...</p></div></div>`;return}
   if(!S.user){$app.innerHTML=loginView();return}
@@ -457,23 +616,132 @@ function loginView(){
 }
 </script>
 <script>
+/* ===== Monthly assessment and rubric views ===== */
+const curMonth=()=>{const d=new Date();return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")};
+const monthLabel=m=>{const[y,mo]=m.split("-");return new Date(+y,+mo-1,1).toLocaleDateString([],{month:"short",year:"numeric"})};
+function monthList(emp){
+  const out=[];let d=new Date(),y=d.getFullYear(),m=d.getMonth();
+  for(let i=0;i<18;i++){out.push(y+"-"+String(m+1).padStart(2,"0"));m--;if(m<0){m=11;y--}}
+  db.assess.filter(a=>a.employee===emp).forEach(a=>{if(!out.includes(a.month))out.push(a.month)});
+  return out.sort().reverse();
+}
+const asmFor=(emp,month)=>db.assess.find(a=>a.employee===emp&&a.month===month);
+function asmStatus(a){
+  if(!a)return{l:"Not started",c:""};
+  if(a.empSigned&&a.supSigned)return{l:"Complete",c:"done"};
+  if(a.empSigned)return{l:"Awaiting supervisor",c:"rev"};
+  if(a.supSigned)return{l:"Awaiting employee",c:"rev"};
+  return{l:"In progress",c:""};
+}
+function blankDraft(emp,month){
+  const mine=db.assess.filter(a=>a.employee===emp&&a.month<month).sort((a,b)=>b.month.localeCompare(a.month))[0];
+  const anySup=db.assess.filter(a=>a.supDesignation).sort((a,b)=>b.month.localeCompare(a.month))[0];
+  return{emp,month,empCode:mine?mine.empCode:"",designation:mine?mine.designation:"",department:mine?mine.department:"",
+    supDesignation:anySup?anySup.supDesignation:"",reviewDate:"",self:{},sup:{},b:["","",""],c:["","","",""],empSigned:null,supSigned:null,exists:false};
+}
+/* The draft holds what is on screen. It is rebuilt from the saved record unless there are unsaved edits. */
+function ensureDraft(emp){
+  const month=S.amonth||curMonth();
+  if(S.dirty&&S.draft&&S.draft.emp===emp&&S.draft.month===month)return S.draft;
+  S.dirty=false;
+  const a=asmFor(emp,month);
+  S.draft=a?{...a,emp,self:{...a.self},sup:{...a.sup},b:[...a.b],c:[...a.c],exists:true}:blankDraft(emp,month);
+  return S.draft;
+}
+const scoreSel=(who,k,v,ed)=>{
+  if(!ed)return `<span class="scv${typeof v==="number"&&v<=2?" low":""}">${typeof v==="number"?v:""}</span>`;
+  return `<select class="sc${typeof v==="number"&&v<=2?" low":""}" data-score="${who}" data-k="${k}" aria-label="${who==="self"?"Self":"Supervisor"} score for criterion ${k}"><option value=""></option>`+
+    [6,5,4,3,2,1,0].map(n=>`<option value="${n}"${v===n?" selected":""}>${n} · ${asmLabel(n)}</option>`).join("")+`</select>`;
+};
+function asmView(emp){
+  const month=S.amonth||curMonth();S.amonth=month;
+  const d=ensureDraft(emp),sup=isSup();
+  const canEmp=!sup&&!d.empSigned,canSup=sup&&!d.supSigned;
+  const st=asmStatus(d.exists?d:null);
+  const fv=(f,ed,type)=>ed?`<input type="${type||"text"}" data-f="${f}" value="${esc(d[f])}" aria-label="${f}">`:
+    `<div class="ro">${f==="reviewDate"&&d.reviewDate?fmtD(Date.parse(d.reviewDate+"T00:00:00")):(esc(d[f])||'<span class="hint">Not filled in</span>')}</div>`;
+  const sp=supervisorProfile();
+  const sS=asmSummary(d.self),fS=asmSummary(d.sup),disc=asmDiscuss(d.self,d.sup);
+  const fmt=(x,f)=>x===null?"":f(x);
+  const rows=[1,2,3,4,5,6,7,8,9,10].map(k=>{
+    const s=d.self[k],f=d.sup[k],g=asmGap(d.self,d.sup,k),c=ASM.criteria[k-1];
+    return `<tr><td class="c">${k}</td><td class="crit"><b>${esc(c.n)}</b><div class="look">${esc(c.look)}</div></td>
+    <td class="c self">${scoreSel("self",k,s,canEmp)}</td><td class="cm">${esc(asmComment(k,s))}</td>
+    <td class="c supv">${scoreSel("sup",k,f,canSup)}</td><td class="cm">${esc(asmComment(k,f))}</td>
+    <td class="c gap${g!==null&&g>=2?" hi":""}">${g===null?"":g}</td></tr>`}).join("");
+  const sumRow=(lab,a,b)=>`<tr><td>${lab}</td><td class="c">${a}</td><td class="c">${b}</td></tr>`;
+  const box=(arr,hints,key,ed,cls)=>hints.map(([l,h],i)=>`<div class="as-item"><div class="as-lab ${cls}">${l}</div><div class="hint">${h}</div>`+
+    (ed?`<textarea class="as-ta ${cls}" data-f="${key}" data-i="${i}" aria-label="${esc(l)}">${esc(arr[i])}</textarea>`:
+        `<div class="ro big">${esc(arr[i])||'<span class="hint">Not filled in yet</span>'}</div>`)+`</div>`).join("");
+  const ts=t=>fmtDT(t);
+  let acts="";
+  if(!sup){
+    if(canEmp)acts=`<button class="btn" data-act="asave">Save draft</button><button class="btn primary" data-act="asubmit">Submit to supervisor</button>`;
+    else acts=`<span class="hint">Submitted ${ts(d.empSigned)}. Ask your supervisor to reopen it if you need to change something.</span>`;
+  }else{
+    if(canSup)acts=`<button class="btn" data-act="asave">Save draft</button><button class="btn primary" data-act="asubmit">Finalise assessment</button>`;
+    if(d.empSigned)acts+=`<button class="btn" data-act="areopen" data-k="emp">Reopen employee section</button>`;
+    if(d.supSigned)acts+=`<button class="btn" data-act="areopen" data-k="sup">Reopen supervisor section</button>`;
+  }
+  return `<div class="as">
+  <div class="as-printhead"><b>Padakhep Manabik Unnayan Kendra (PMUK)</b><br>Monthly Performance Soft Assessment: Employee and Supervisor</div>
+  <div class="bar as-top"><label class="as-month">Evaluation month<select id="amonth">${monthList(emp).map(m=>{const a=asmFor(emp,m);return `<option value="${m}"${m===month?" selected":""}>${monthLabel(m)}${a?" · "+asmStatus(a).l:""}</option>`}).join("")}</select></label>
+  <span class="pill ${st.c}">${st.l}</span><span style="flex:1"></span><button class="btn sm" data-act="aprint">Print</button></div>
+  <div class="as-how"><b>How to fill.</b> 1) Employee: rate yourself 0 to 6 on each criterion and complete Part B, then submit. 2) Supervisor: rate the employee 0 to 6 and complete Part C, then finalise. 3) The comment next to each score fills in automatically from the Rubric tab. 4) Discuss any criterion where the self score is 2 or more above the supervisor's score (highlighted). The supervisor's score is the final rating. Do not use 0 for weak performance: 0 means not demonstrated.</div>
+  <div class="as-det">
+   <span class="lab">Employee name</span><div class="ro">${esc(nm(emp))}</div><span class="lab">Supervisor name</span><div class="ro">${esc(sp?sp.name:"")}</div>
+   <span class="lab">Employee ID</span>${fv("empCode",canEmp)}<span class="lab">Supervisor designation</span>${fv("supDesignation",canSup)}
+   <span class="lab">Designation</span>${fv("designation",canEmp)}<span class="lab">Evaluation month</span><div class="ro">${monthLabel(month)}</div>
+   <span class="lab">Department / Cell</span>${fv("department",canEmp)}<span class="lab">Date of review</span>${fv("reviewDate",canSup,"date")}
+  </div>
+  <div class="as-bar a">Part A: Ratings (0 to 6)</div>
+  <div class="tblwrap"><table class="as-tbl"><thead><tr><th>#</th><th>Criterion and what we look for</th><th class="hs">Self score (0-6)</th><th class="hs">Self-rating comment</th><th class="hc">Supervisor score (0-6)</th><th class="hc">Supervisor-rating comment</th><th>Gap (self − supervisor)</th></tr></thead><tbody>${rows}</tbody></table></div>
+  <div class="as-sumwrap"><table class="as-sum"><thead><tr><th>Summary</th><th class="hs">Self</th><th class="hc">Supervisor (final)</th></tr></thead><tbody>
+   ${sumRow("Criteria rated (of 10)",sS.count,fS.count)}
+   ${sumRow("Total score (out of 60)",fmt(sS.total,x=>x),fmt(fS.total,x=>x))}
+   ${sumRow("Average score (out of 6)",fmt(sS.avg,x=>x.toFixed(2)),fmt(fS.avg,x=>x.toFixed(2)))}
+   ${sumRow("Percentage",fmt(sS.pct,x=>Math.round(x*100)+"%"),fmt(fS.pct,x=>Math.round(x*100)+"%"))}
+   ${sumRow("Rating band",esc(sS.band),esc(fS.band))}
+   <tr><td>Criteria to discuss (self 2+ above supervisor)</td><td class="c hi2" colspan="2">${disc}</td></tr></tbody></table>
+   <p class="hint">The supervisor's score is the final rating; the self-rating is for discussion. Bands are on the Rubric tab.</p></div>
+  <div class="as-bar b">Part B: Employee section</div>${box(d.b,ASM.partB,"b",canEmp,"b")}
+  <div class="as-bar c">Part C: Supervisor section</div>${box(d.c,ASM.partC,"c",canSup,"c")}
+  <div class="as-bar a">Sign-off</div>
+  <div class="as-sign"><div><b>Employee</b><div class="ro">${d.empSigned?"Submitted "+ts(d.empSigned):"Not submitted"}</div></div><div><b>Supervisor</b><div class="ro">${d.supSigned?"Finalised "+ts(d.supSigned):"Not finalised"}</div></div></div>
+  <div class="err" id="aerr"></div><div class="as-actions bar">${acts}</div></div>`;
+}
+function rubricView(){
+  const sc=`<div class="tblwrap"><table><thead><tr><th>Score</th><th>Label</th><th>General meaning</th></tr></thead><tbody>${ASM.scale.map(([n,l,m])=>`<tr><td><b>${n}</b></td><td>${esc(l)}</td><td>${esc(m)}</td></tr>`).join("")}</tbody></table></div>`;
+  const cr=`<div class="tblwrap"><table class="as-rub"><thead><tr><th>#</th><th>Criterion</th><th>What we look for</th>${ASM.scale.map(([n,l])=>`<th>${n} – ${esc(l)}</th>`).join("")}</tr></thead><tbody>`+
+    ASM.criteria.map((c,i)=>`<tr><td>${i+1}</td><td><b>${esc(c.n)}</b></td><td>${esc(c.look)}</td>${c.d.map(x=>`<td>${esc(x)}</td>`).join("")}</tr>`).join("")+`</tbody></table></div>`;
+  const bd=`<div class="tblwrap"><table><thead><tr><th>Average from</th><th>Band</th></tr></thead><tbody>${ASM.bands.map(([m,l])=>`<tr><td>${m.toFixed(1)}</td><td>${esc(l)}</td></tr>`).join("")}</tbody></table></div>
+  <p class="hint">Same band cut-offs as the HO appraisal redesign proposal (5.5 / 4.5 / 3.5 / 2.5). A proposal, not approved policy. Change them if management sets different ones.</p>`;
+  return `<p class="hint" style="margin-top:0">The monthly assessment reads its comments from this rubric. The scale is adapted from the HO Quality rubric.</p>
+  <h2 class="sec">1. The 6-point scale</h2>${sc}<h2 class="sec">2. Criterion descriptors</h2>${cr}<h2 class="sec">3. Rating bands for the average score</h2>${bd}
+  <h2 class="sec">4. Where the criteria come from</h2><ol class="hint">${ASM.sources.map(s=>`<li>${esc(s)}</li>`).join("")}</ol>`;
+}
+</script>
+<script>
 /* ===== Supervisor views ===== */
 function tabsHtml(list,cur){NAV=list.map(([k,l,n])=>`<button class="nav-item" role="tab" aria-selected="${k===cur}" data-act="tab" data-k="${k}"><span>${l}</span>${n===undefined||n===0&&k!=="tasks"?"":`<span class="n">${n}</span>`}</button>`).join("");return ""}
 const pendingReqs=()=>db.requests.filter(r=>r.proposal==="pending");
 function supView(){
   const now=Date.now();
-  const k=["tasks","requests","members"].includes(S.tab)?S.tab:"tasks";
-  const tabs=tabsHtml([["tasks","Tasks",db.tasks.length],["requests","Requests",pendingReqs().length],["members","Members",members().length]],k);
+  const k=["tasks","requests","members","rubric"].includes(S.tab)?S.tab:"tasks";
+  const tabs=tabsHtml([["tasks","Tasks",db.tasks.length],["requests","Requests",pendingReqs().length],["members","Members",members().length],["rubric","Rubric"]],k);
+  if(k==="rubric")return tabs+rubricView();
   if(k==="members"){
     if(S.member){
       const its=db.items.filter(t=>t.assignee===S.member).sort((a,b)=>a.deadlineAt-b.deadlineAt);
-      return tabs+`<button class="back" data-act="backm">Back to members</button>`+summaryTiles(memberScores(its,now))+
+      const sub=`<div class="subtabs"><button data-act="msub" data-k="tasks" aria-pressed="${S.msub!=="asm"}">Tasks and scores</button><button data-act="msub" data-k="asm" aria-pressed="${S.msub==="asm"}">Monthly assessment</button></div>`;
+      if(S.msub==="asm")return tabs+`<button class="back" data-act="backm">Back to members</button>`+sub+asmView(S.member);
+      return tabs+`<button class="back" data-act="backm">Back to members</button>`+sub+summaryTiles(memberScores(its,now))+
         `<h2 class="sec">Tasks</h2><div class="list">${its.length?its.map(itemRow).join(""):'<div class="empty">No tasks assigned.</div>'}</div><h2 class="sec">Scores</h2>${scoreTable(its)}`;
     }
     return tabs+`<div class="cards">`+members().map(([m,u])=>{
       const its=db.items.filter(t=>t.assignee===m);
       const prog=its.filter(t=>!isAccepted(t)&&!isLate(t,now)).length,late=its.filter(t=>isLate(t,now)).length,done=its.filter(isAccepted).length;
-      return `<button class="card" data-act="member" data-k="${m}"><div class="who-line">${av(m)}<h3>${esc(u.name)}</h3></div><div class="counts"><span><b>${prog}</b>In progress</span><span><b>${late}</b>Late</span><span><b>${done}</b>Completed</span></div></button>`}).join("")+`</div>`;
+      return `<button class="card" data-act="member" data-k="${m}"><div class="who-line">${av(m)}<h3>${esc(u.name)}</h3></div><div class="counts"><span><b>${prog}</b>In progress</span><span><b>${late}</b>Late</span><span><b>${done}</b>Completed</span></div><div class="asline">Assessment ${monthLabel(curMonth())}: ${asmStatus(asmFor(m,curMonth())).l}</div></button>`}).join("")+`</div>`;
   }
   if(k==="requests"){
     const pend=pendingReqs(),dec=db.requests.filter(r=>r.proposal==="declined");
@@ -487,10 +755,12 @@ function supView(){
 function memView(){
   const now=Date.now(),mine=db.items.filter(t=>t.assignee===S.user);
   const cur=mine.filter(t=>!isAccepted(t)&&!isLate(t,now)),late=mine.filter(t=>isLate(t,now)),done=mine.filter(isAccepted);
-  const k=["current","late","completed","myreq","score"].includes(S.tab)?S.tab:"current";
-  const tabs=tabsHtml([["current","Current",cur.length],["late","Late",late.length],["completed","Completed",done.length],["myreq","My requests",pendingReqs().length],["score","My scores"]],k);
+  const k=["current","late","completed","myreq","score","asm","rubric"].includes(S.tab)?S.tab:"current";
+  const tabs=tabsHtml([["current","Current",cur.length],["late","Late",late.length],["completed","Completed",done.length],["myreq","My requests",pendingReqs().length],["score","My scores"],["asm","Assessment"],["rubric","Rubric"]],k);
   const bar=`<div class="bar"><button class="btn primary" data-act="request">Request a task</button></div>`;
   const list=(a,msg)=>`<div class="list">${a.length?a.sort((x,y)=>x.deadlineAt-y.deadlineAt).map(itemRow).join(""):`<div class="empty">${msg}</div>`}</div>`;
+  if(k==="asm")return tabs+asmView(S.user);
+  if(k==="rubric")return tabs+rubricView();
   if(k==="current")return tabs+bar+list(cur,"No tasks in progress. Use Request a task to suggest work to your supervisor.");
   if(k==="late")return tabs+list(late,"No late tasks.");
   if(k==="completed")return tabs+list(done,"Completed tasks will appear here after your supervisor accepts them.");
@@ -650,8 +920,16 @@ function doDecline(id){
   if(!r)return setErr("derr","Write a short reason so the member understands.");
   run(()=>api.decline(t,r),()=>pow("Request declined"));
 }
+function leave(){if(S.dirty){if(!confirm("You have unsaved changes. Leave without saving?"))return false;S.dirty=false}return true}
+function doAsmSave(final){
+  const d=S.draft,sup=isSup();
+  const sc=sup?d.sup:d.self;
+  if(final&&Object.keys(sc).length<10)return setErr("aerr","Rate all 10 criteria before "+(sup?"finalising.":"submitting."));
+  run(async()=>{if(sup)await api.saveSup(d,final);else await api.saveSelf(d,final);S.dirty=false},
+      ()=>pow(final?(sup?"Assessment finalised":"Submitted to your supervisor"):"Draft saved"));
+}
 function enter(username){
-  S.user=username;S.err="";S.tab=CFG.users[username].role==="supervisor"?"tasks":"current";S.member=null;S.drawer=null;
+  S.user=username;S.err="";S.amonth=null;S.draft=null;S.dirty=false;S.msub="tasks";S.tab=CFG.users[username].role==="supervisor"?"tasks":"current";S.member=null;S.drawer=null;
 }
 const reload=()=>api.loadAll().then(render).catch(()=>{});
 /* ===== Events ===== */
@@ -660,16 +938,21 @@ $app.addEventListener("click",e=>{
   const a=el.dataset.act,id=el.dataset.id;
   if(el.tagName==="INPUT")return;
   if(a==="scrim"){if(e.target!==el)return;S.drawer=null;return render()}
-  if(a==="logout"){api.logout().finally(()=>{S.user=null;S.drawer=null;S.member=null;db.tasks=[];db.items=[];db.requests=[];render()});return}
-  if(a==="refresh"){S.drawer=null;return reload()}
-  if(a==="tab"){S.tab=el.dataset.k;S.member=null;return render()}
+  if(a==="logout"){if(!leave())return;api.logout().finally(()=>{S.user=null;S.drawer=null;S.member=null;db.tasks=[];db.items=[];db.requests=[];db.assess=[];render()});return}
+  if(a==="refresh"){if(!leave())return;S.drawer=null;return reload()}
+  if(a==="tab"){if(!leave())return;S.tab=el.dataset.k;S.member=null;S.msub="tasks";return render()}
   if(a==="open"){S.drawer={type:"task",id};return render()}
   if(a==="openreq"){S.drawer={type:"proposal",id};return render()}
   if(a==="close"){S.drawer=null;return render()}
   if(a==="new"){S.drawer={type:"new"};return render()}
   if(a==="request"){S.drawer={type:"request"};return render()}
-  if(a==="member"){S.member=el.dataset.k;return render()}
-  if(a==="backm"){S.member=null;return render()}
+  if(a==="member"){S.member=el.dataset.k;S.msub="tasks";return render()}
+  if(a==="backm"){if(!leave())return;S.member=null;S.msub="tasks";return render()}
+  if(a==="msub"){if(!leave())return;S.msub=el.dataset.k;return render()}
+  if(a==="asave")return doAsmSave(false);
+  if(a==="asubmit")return doAsmSave(true);
+  if(a==="areopen"){const d=S.draft;return run(()=>api.reopen(d,el.dataset.k),()=>pow("Reopened"))}
+  if(a==="aprint")return window.print();
   if(a==="accept")return doAccept(id);
   if(a==="reject")return doReject(id);
   if(a==="submit")return doSubmit(id);
@@ -679,8 +962,15 @@ $app.addEventListener("click",e=>{
 });
 $app.addEventListener("change",e=>{
   const el=e.target;
+  if(el.id==="amonth"){if(!leave()){el.value=S.amonth;return}S.amonth=el.value;return render()}
+  if(el.dataset&&el.dataset.score){const d=S.draft,k=+el.dataset.k,m=el.dataset.score==="self"?d.self:d.sup;if(el.value==="")delete m[k];else m[k]=+el.value;S.dirty=true;return render()}
   if(el.dataset&&el.dataset.qt){const b=document.getElementById("qbox_"+el.dataset.qt);if(b)b.style.display=el.checked?"grid":"none"}
   if(el.dataset&&el.dataset.act==="qtoggle"){const id=el.dataset.id,on=el.checked;run(()=>api.setQuality(id,on))}
+});
+$app.addEventListener("input",e=>{
+  const el=e.target,f=el.dataset&&el.dataset.f;if(!f||!S.draft)return;
+  if(el.dataset.i!==undefined)S.draft[f][+el.dataset.i]=el.value;else S.draft[f]=el.value;
+  S.dirty=true;
 });
 $app.addEventListener("submit",async e=>{
   e.preventDefault();
@@ -696,8 +986,8 @@ $app.addEventListener("submit",async e=>{
   if(id==="apprForm")doApprove(e.target.dataset.id);
 });
 document.addEventListener("keydown",e=>{if(e.key==="Escape"&&S.drawer){S.drawer=null;render()}});
-document.addEventListener("visibilitychange",()=>{if(!document.hidden&&S.user&&!S.drawer)reload()});
-setInterval(()=>{if(S.user&&!S.drawer)reload()},60000);
+document.addEventListener("visibilitychange",()=>{if(!document.hidden&&S.user&&!S.drawer&&!S.dirty)reload()});
+setInterval(()=>{if(S.user&&!S.drawer&&!S.dirty)reload()},60000);
 /* ===== Boot ===== */
 (async()=>{
   if(!sb){S.booting=false;S.err="Could not load the Supabase library. Check your internet connection and reload.";return render()}
