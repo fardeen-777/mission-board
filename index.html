@@ -268,7 +268,7 @@ const api={
   },
   async login(username,password){
     const r=await sb.auth.signInWithPassword({email:username.trim().toLowerCase()+EMAIL_DOMAIN,password});
-    if(r.error)throw new Error("Username or password is incorrect.");
+    if(r.error){const m=r.error.message||"";throw new Error(/invalid login credentials/i.test(m)?"Username or password is incorrect.":"Login failed: "+m)}
     ME={id:r.data.user.id};
   },
   async logout(){await sb.auth.signOut();ME=null},
