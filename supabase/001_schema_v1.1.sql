@@ -138,3 +138,10 @@ create policy extensions_read on public.task_extensions for select to authentica
 drop policy if exists extensions_insert on public.task_extensions;
 create policy extensions_insert on public.task_extensions for insert to authenticated
   with check (public.can_manage_task(task_id) and created_by = auth.uid());
+
+-- Table access for logged-in users (new Supabase projects do not grant this by default).
+-- Row-level security above still decides which rows each person can see. anon gets nothing.
+grant usage on schema public to authenticated;
+grant select, insert, update, delete on all tables in schema public to authenticated;
+grant execute on all functions in schema public to authenticated;
+alter default privileges in schema public grant select, insert, update, delete on tables to authenticated;

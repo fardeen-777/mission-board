@@ -4,7 +4,7 @@
 --   tony  / tony  (member)           tony@missionboard.local
 --   thor  / thor  (member)           thor@missionboard.local
 --   loki  / loki  (member)           loki@missionboard.local
--- Run 001_schema_v1.0.sql first. Safe to run more than once.
+-- Run 001_schema_v1.1.sql first. Safe to run more than once.
 
 do $$
 declare
