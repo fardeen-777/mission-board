@@ -1,0 +1,501 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mission Board</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Bangers&family=Figtree:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* Layout: slim top bar, tab strip, single working column; task detail opens as a side drawer. */
+:root{--bg:#E6EEFF;--surface:#FFFFFF;--ink:#101828;--muted:#4A5568;--line:#C7D2EA;--edge:#101828;--accent:#2457D6;--accent-ink:#FFFFFF;--sun:#FFD60A;--hero:#E63946;--good:#1E8E3E;--warn:#B45309;--bad:#C81D25;--wash:#E9EFFD;--f-display:"Bangers","Impact",sans-serif;--f-body:"Figtree","Segoe UI",system-ui,sans-serif}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0E1738;--surface:#172350;--ink:#F3F6FF;--muted:#A9B6D6;--line:#33447D;--edge:#8FA6FF;--accent:#8FB0FF;--accent-ink:#0B1230;--sun:#FFD60A;--hero:#E63946;--good:#6CD08A;--warn:#F0AE55;--bad:#FF8A80;--wash:#1F2E63;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#0E1738;--surface:#172350;--ink:#F3F6FF;--muted:#A9B6D6;--line:#33447D;--edge:#8FA6FF;--accent:#8FB0FF;--accent-ink:#0B1230;--sun:#FFD60A;--hero:#E63946;--good:#6CD08A;--warn:#F0AE55;--bad:#FF8A80;--wash:#1F2E63;color-scheme:dark}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font:15px/1.5 var(--f-body);-webkit-font-smoothing:antialiased}
+h1,h2,h3{font-family:var(--f-display);margin:0;text-wrap:balance;letter-spacing:-.01em}
+button,input,select,textarea{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+<style>
+#app{min-height:100%}
+.login{min-height:100%;display:grid;place-items:center;padding:24px 16px}
+.login-card{width:100%;max-width:380px;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:28px;display:grid;gap:14px}
+.login-card h1{font-size:26px}
+.hint{color:var(--muted);font-size:13px}
+label{display:grid;gap:4px;font-size:13px;font-weight:600}
+input[type=text],input[type=password],input[type=number],select,textarea{width:100%;padding:9px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg)}
+textarea{min-height:70px;resize:vertical}
+.btn{border:1px solid var(--line);background:var(--surface);padding:8px 14px;border-radius:8px;cursor:pointer;font-weight:600}
+.btn:hover{border-color:var(--accent)}
+.btn.primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+.btn.danger{color:var(--bad);border-color:var(--bad)}
+.btn.sm{padding:5px 10px;font-size:13px}
+.err{color:var(--bad);font-size:13px;min-height:18px}
+.top{display:flex;align-items:center;gap:12px;padding:12px 16px;background:var(--surface);border-bottom:1px solid var(--line);flex-wrap:wrap}
+.top .brand{font-family:var(--f-display);font-weight:700;font-size:18px;margin-right:auto}
+.who{color:var(--muted);font-size:13px}
+.wrap{max-width:1040px;margin:0 auto;padding:16px}
+.tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin-bottom:16px;overflow-x:auto}
+.tab{background:none;border:0;padding:10px 14px;cursor:pointer;font-weight:600;color:var(--muted);border-bottom:3px solid transparent;white-space:nowrap}
+.tab[aria-selected=true]{color:var(--ink);border-bottom-color:var(--accent)}
+.tab .n{background:var(--wash);border-radius:10px;padding:0 7px;margin-left:6px;font-size:12px}
+.bar{display:flex;gap:10px;align-items:center;margin-bottom:14px;flex-wrap:wrap}
+.bar .sp{margin-left:auto}
+.list{display:grid;gap:8px}
+.row{display:grid;grid-template-columns:4px 1fr auto;gap:12px;align-items:center;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:12px 14px 12px 0;cursor:pointer;text-align:left;width:100%}
+.row:hover{border-color:var(--accent)}
+.stripe{align-self:stretch;border-radius:10px 0 0 10px;background:var(--line)}
+.stripe.high{background:var(--bad)}.stripe.medium{background:var(--warn)}.stripe.low{background:var(--good)}
+.row .t{font-weight:600}
+.meta{color:var(--muted);font-size:13px;display:flex;gap:10px;flex-wrap:wrap;margin-top:2px}
+.pill{display:inline-block;padding:2px 9px;border-radius:999px;font-size:12px;font-weight:600;background:var(--wash);white-space:nowrap}
+.pill.late{background:color-mix(in srgb,var(--bad) 16%,transparent);color:var(--bad)}
+.pill.done{background:color-mix(in srgb,var(--good) 16%,transparent);color:var(--good)}
+.pill.part{background:color-mix(in srgb,var(--warn) 18%,transparent);color:var(--warn)}
+.pill.rev{background:color-mix(in srgb,var(--warn) 18%,transparent);color:var(--warn)}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:14px;cursor:pointer;text-align:left;display:grid;gap:8px}
+.card:hover{border-color:var(--accent)}
+.card h3{font-size:18px}
+.counts{display:flex;gap:14px;font-size:13px;color:var(--muted)}
+.counts b{color:var(--ink);font-size:18px;display:block;font-family:var(--f-display)}
+.sum{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin-bottom:16px}
+.tile{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:12px 14px}
+.tile .k{color:var(--muted);font-size:13px}
+.tile .v{font-family:var(--f-display);font-size:30px;font-weight:700;line-height:1.1}
+.tile .s{font-size:12px;color:var(--muted)}
+.tblwrap{overflow-x:auto;background:var(--surface);border:1px solid var(--line);border-radius:10px}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+th,td{padding:9px 12px;text-align:left;border-bottom:1px solid var(--line);white-space:nowrap;font-size:14px}
+th{color:var(--muted);font-weight:600;font-size:13px}
+tr:last-child td{border-bottom:0}
+.empty{padding:28px;text-align:center;color:var(--muted);border:1px dashed var(--line);border-radius:10px}
+.back{background:none;border:0;color:var(--accent);cursor:pointer;font-weight:600;padding:0;margin-bottom:10px}
+</style>
+<style>
+.scrim{position:fixed;inset:0;background:rgba(10,18,24,.5);display:flex;justify-content:flex-end;z-index:20}
+.drawer{width:100%;max-width:520px;height:100%;background:var(--surface);overflow-y:auto;padding:20px;display:grid;gap:14px;align-content:start}
+.drawer h2{font-size:22px}
+.kv{display:grid;grid-template-columns:130px 1fr;gap:6px 10px;font-size:14px}
+.kv dt{color:var(--muted)}.kv dd{margin:0}
+.box{border:1px solid var(--line);border-radius:10px;padding:12px;display:grid;gap:10px;background:var(--bg)}
+.box h3{font-size:16px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.sw{display:flex;align-items:center;gap:10px;font-weight:600;cursor:pointer}
+.sw input{width:18px;height:18px;accent-color:var(--accent)}
+.likert{display:grid;gap:4px}
+.likert .lab{font-size:13px;font-weight:600}
+.likert .opts{display:flex;gap:4px}
+.likert label{display:block;font-weight:600}
+.likert input{position:absolute;opacity:0;pointer-events:none}
+.likert span{display:grid;place-items:center;width:38px;height:34px;border:1px solid var(--line);border-radius:8px;cursor:pointer;background:var(--surface)}
+.likert input:checked+span{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+.likert input:focus-visible+span{outline:2px solid var(--accent);outline-offset:2px}
+.msg{border-left:3px solid var(--warn);padding:6px 10px;background:color-mix(in srgb,var(--warn) 10%,transparent);font-size:14px;border-radius:0 8px 8px 0}
+.foot{color:var(--muted);font-size:12px;padding:16px;text-align:center}
+.foot button{background:none;border:0;color:var(--accent);cursor:pointer;font-size:12px;text-decoration:underline}
+@media (max-width:520px){.two{grid-template-columns:1fr}.kv{grid-template-columns:1fr}}
+</style>
+<style>
+/* Hero comic theme: halftone paper, inked panels with hard offset shadows, red masthead, yellow action buttons. */
+body{background-image:radial-gradient(circle,color-mix(in srgb,var(--accent) 16%,transparent) 1.4px,transparent 1.7px);background-size:15px 15px}
+h1,h2,h3,.brand{letter-spacing:.04em;font-weight:400}
+.top{background:var(--hero);border-bottom:4px solid var(--edge);padding:10px 16px}
+.top .brand{display:flex;align-items:center;gap:10px;font-size:28px;color:var(--sun);text-shadow:2px 2px 0 #101828;line-height:1}
+.top .who{color:#fff;font-weight:600}
+.emb{width:38px;height:38px;flex:none}
+.top .btn{border-color:#101828;color:#101828;background:#fff}
+.login-card,.row,.card,.tile,.tblwrap,.box,.empty{border:3px solid var(--edge)}
+.login-card,.card,.tile,.tblwrap,.box{box-shadow:5px 5px 0 var(--edge)}
+.row{box-shadow:4px 4px 0 var(--edge);border-radius:8px;transition:transform .08s,box-shadow .08s}
+.row:hover,.card:hover{transform:translate(-2px,-2px);box-shadow:6px 6px 0 var(--edge);border-color:var(--edge)}
+.row:active,.card:active{transform:translate(3px,3px);box-shadow:1px 1px 0 var(--edge)}
+.stripe{width:10px;border-radius:5px 0 0 5px;border-right:3px solid var(--edge)}
+.row{grid-template-columns:10px 1fr auto}
+.login-card{border-radius:10px;background:var(--surface)}
+.login-card h1{font-size:40px;color:var(--hero);text-shadow:2px 2px 0 var(--edge)}
+.login-card .emb{width:64px;height:64px}
+input[type=text],input[type=password],input[type=number],select,textarea{border:2px solid var(--edge);border-radius:6px}
+.btn{border:3px solid var(--edge);border-radius:8px;box-shadow:3px 3px 0 var(--edge);color:var(--ink);transition:transform .08s,box-shadow .08s}
+.btn:hover{border-color:var(--edge);transform:translate(-1px,-1px);box-shadow:4px 4px 0 var(--edge)}
+.btn:active{transform:translate(2px,2px);box-shadow:0 0 0 var(--edge)}
+.btn.primary{background:var(--sun);color:#101828;border-color:var(--edge)}
+.btn.danger{background:var(--surface);color:var(--bad);border-color:var(--edge)}
+.btn.sm{box-shadow:2px 2px 0 var(--edge);border-width:2px}
+.tabs{border-bottom:4px solid var(--edge);gap:6px;padding-bottom:0}
+.tab{font-family:var(--f-display);font-size:19px;letter-spacing:.05em;font-weight:400;border:3px solid transparent;border-bottom:0;border-radius:8px 8px 0 0;color:var(--ink)}
+.tab[aria-selected=true]{background:var(--sun);color:#101828;border-color:var(--edge);margin-bottom:-4px;padding-bottom:13px}
+.tab .n{background:var(--ink);color:var(--bg);font-family:var(--f-body);font-weight:700}
+.pill{border:2px solid var(--edge);font-weight:700}
+.tile .v{font-family:var(--f-display);font-weight:400;font-size:46px;color:var(--accent);letter-spacing:.03em;text-shadow:2px 2px 0 color-mix(in srgb,var(--edge) 25%,transparent)}
+.tile:nth-child(2) .v{color:var(--hero)}
+.tile:nth-child(3) .v{color:var(--good)}
+th{background:var(--wash);border-bottom:3px solid var(--edge)}
+td{border-bottom-color:var(--line)}
+.scrim{background:rgba(8,14,38,.62)}
+.drawer{border-left:5px solid var(--edge);background:var(--surface);background-image:radial-gradient(circle,color-mix(in srgb,var(--accent) 10%,transparent) 1.2px,transparent 1.5px);background-size:14px 14px}
+.drawer h2{font-size:30px;color:var(--ink)}
+.box{background:var(--surface);border-radius:8px}
+.msg{border-left-width:6px;border-radius:0 8px 8px 0}
+.likert span{border:2px solid var(--edge);border-radius:6px;font-weight:700}
+.likert input:checked+span{background:var(--sun);color:#101828;box-shadow:2px 2px 0 var(--edge)}
+.empty{border-style:dashed;border-width:3px;box-shadow:none}
+.av{display:inline-grid;place-items:center;width:26px;height:26px;border-radius:50%;background:var(--c);color:#fff;font:400 16px/1 var(--f-display);border:2px solid var(--edge);flex:none;vertical-align:middle;margin-right:5px}
+.card .who-line{display:flex;align-items:center;gap:10px}
+.card .av{width:42px;height:42px;font-size:26px;margin:0}
+.toast{position:fixed;left:50%;top:38%;z-index:40;transform:translate(-50%,-50%) rotate(-6deg);pointer-events:none;animation:pow 1.3s ease-out forwards}
+.toast span{display:block;font:400 54px/1 var(--f-display);letter-spacing:.05em;color:#101828;background:var(--sun);border:5px solid #101828;padding:12px 28px;clip-path:polygon(0 8%,12% 0,24% 10%,38% 0,50% 9%,62% 0,76% 10%,88% 0,100% 8%,94% 40%,100% 62%,92% 100%,76% 92%,62% 100%,50% 91%,36% 100%,22% 92%,10% 100%,0 90%,6% 50%);padding:26px 46px}
+@keyframes pow{0%{opacity:0;transform:translate(-50%,-50%) rotate(-6deg) scale(.4)}15%{opacity:1;transform:translate(-50%,-50%) rotate(-6deg) scale(1.15)}30%{transform:translate(-50%,-50%) rotate(-6deg) scale(1)}80%{opacity:1}100%{opacity:0;transform:translate(-50%,-62%) rotate(-6deg) scale(1)}}
+@media (max-width:520px){.top .brand{font-size:22px}.tab{font-size:16px;padding:9px 10px}.toast span{font-size:38px;padding:20px 30px}}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script>
+"use strict";
+/* ===== Config (edit here) ===== */
+const CFG={
+  priority:{low:20,medium:30,high:50},
+  overrunLimit:0.30,
+  // completion rate (%) -> score; first row whose min is met wins
+  completionScale:[[95,6],[85,5],[75,4],[60,3],[40,2],[0,1]],
+  criteria:[
+    ["accuracy","Accuracy and correctness"],
+    ["completeness","Completeness against the brief"],
+    ["compliance","Compliance with policy and procedure"],
+    ["presentation","Clarity and presentation"],
+    ["independence","Independence (little rework or follow-up)"]
+  ],
+  likert:["Very poor","Poor","Fair","Good","Very good","Excellent"],
+  users:{odin:{name:"Odin",role:"supervisor"},tony:{name:"Tony",role:"member"},thor:{name:"Thor",role:"member"},loki:{name:"Loki",role:"member"}}
+};
+const HOUR=36e5,DAY=864e5;
+const UNIT={hours:HOUR,days:DAY,weeks:7*DAY,months:30*DAY};
+
+/* ===== Storage (localStorage with in-memory fallback) ===== */
+const KEY="tts_v01";
+let mem=null;
+function load(){try{const s=localStorage.getItem(KEY);if(s)return JSON.parse(s)}catch(e){}return mem}
+function save(){try{localStorage.setItem(KEY,JSON.stringify(db))}catch(e){}mem=JSON.parse(JSON.stringify(db))}
+function uid(){return"t"+Date.now().toString(36)+Math.random().toString(36).slice(2,6)}
+
+/* ===== Dates ===== */
+const startOfDay=t=>{const d=new Date(t);d.setHours(0,0,0,0);return d.getTime()};
+const endOfDay=t=>startOfDay(t)+DAY-1000;
+const dayDiff=(a,b)=>Math.round((startOfDay(b)-startOfDay(a))/DAY);
+const isHourly=t=>t.unit==="hours";
+function calcDeadline(start,amount,unit){
+  if(unit==="hours")return start+amount*HOUR;
+  return endOfDay(startOfDay(start)+Math.round(amount*UNIT[unit]/DAY)*DAY+DAY/2);
+}
+const fmtDT=t=>new Date(t).toLocaleString([],{day:"numeric",month:"short",year:"numeric",hour:"numeric",minute:"2-digit"});
+const fmtD=t=>new Date(t).toLocaleDateString([],{day:"numeric",month:"short",year:"numeric"});
+const fmtDue=t=>isHourly(t)?fmtDT(t.deadlineAt):fmtD(t.deadlineAt);
+
+/* ===== Scoring engine ===== */
+// ratio = time used / time allotted (1 = on the deadline)
+function ratioAt(t,at){
+  if(isHourly(t))return(at-t.startAt)/(t.deadlineAt-t.startAt);
+  return dayDiff(t.startAt,at)/Math.max(1,dayDiff(t.startAt,t.deadlineAt));
+}
+function timelinessFromRatio(r){
+  if(r-1>CFG.overrunLimit+1e-9)return 0;
+  const a=Math.round((2-r)*100*1e4)/1e4;   // achievement %
+  if(a>=120)return 6;
+  if(a>=110)return 5;
+  if(a>100)return 4;
+  if(a===100)return 3;
+  if(a>=90)return 2;
+  return 1;
+}
+// Timeliness for a task: final submission time if accepted; auto 0 if open and past the overrun cut-off; else null
+function timeliness(t,now){
+  if(isAccepted(t))return timelinessFromRatio(ratioAt(t,t.submittedAt));
+  const at=t.status==="submitted"?t.submittedAt:now;
+  const r=ratioAt(t,at);
+  return r-1>CFG.overrunLimit+1e-9?0:null;
+}
+const isAccepted=t=>t.status==="completed"||t.status==="partial";
+const credit=t=>t.status==="completed"?1:t.status==="partial"?.5:0;
+const pw=t=>CFG.priority[t.priority];
+function isLate(t,now){
+  if(isAccepted(t))return false;
+  if(t.status==="submitted")return t.submittedAt>t.deadlineAt;
+  return now>t.deadlineAt;
+}
+function qualityAvg(t){
+  if(!t.qualityOn||!t.ratings)return null;
+  const v=CFG.criteria.map(c=>t.ratings[c[0]]).filter(x=>x);
+  return v.length?v.reduce((a,b)=>a+b,0)/v.length:null;
+}
+function completionScore(rate){for(const[m,s]of CFG.completionScale)if(rate>=m)return s;return 1}
+const wavg=(items)=>{ // items: [value, weight]
+  const w=items.reduce((a,x)=>a+x[1],0);
+  return w?items.reduce((a,x)=>a+x[0]*x[1],0)/w:null;
+};
+// Member summary: priority-weighted completion rate, timeliness and quality
+function memberScores(tasks,now){
+  const counted=tasks.filter(t=>isAccepted(t)||isLate(t,now));
+  const den=counted.reduce((a,t)=>a+pw(t),0);
+  const num=counted.reduce((a,t)=>a+pw(t)*credit(t),0);
+  const rate=den?num/den*100:null;
+  const tl=[],ql=[];
+  tasks.forEach(t=>{
+    const s=timeliness(t,now);
+    if(s!==null)tl.push([s,pw(t)]);
+    const q=qualityAvg(t);
+    if(q!==null&&isAccepted(t))ql.push([q,pw(t)]);
+  });
+  return{rate,rateScore:rate===null?null:completionScore(rate),timeliness:wavg(tl),quality:wavg(ql),
+    counted:counted.length,accepted:tasks.filter(isAccepted).length};
+}
+const f1=x=>x===null||x===undefined?"n/a":(Math.round(x*10)/10).toFixed(1);
+</script>
+<script>
+/* ===== Seed data ===== */
+function seed(){
+  const now=Date.now(),d=n=>now-n*DAY;
+  const T=(o)=>{const start=o.start;const t=Object.assign({id:uid(),desc:"",qualityOn:false,ratings:null,revisions:0,extensions:[],messages:[],submittedAt:null,submitNote:""},o);
+    t.startAt=start;t.deadlineAt=calcDeadline(start,o.amount,o.unit);delete t.start;return t};
+  const tasks=[
+    T({title:"Draft leave policy circular",desc:"Draft the revised leave circular for HO and field staff.",assignee:"tony",priority:"high",amount:5,unit:"days",start:d(8),status:"completed",qualityOn:true,ratings:{accuracy:6,completeness:5,compliance:5,presentation:5,independence:5},submittedAt:d(4)}),
+    T({title:"Monthly attrition summary",desc:"Region-wise attrition figures for the monthly report.",assignee:"tony",priority:"medium",amount:3,unit:"days",start:d(6),status:"partial",submittedAt:d(3)}),
+    T({title:"Update branch staff tracker",desc:"Refresh the roster for all branches in the assigned region.",assignee:"tony",priority:"low",amount:7,unit:"days",start:d(2),status:"in_progress"}),
+    T({title:"Prepare exam hall plan",desc:"Seating and invigilation plan for the written exam.",assignee:"thor",priority:"medium",amount:10,unit:"days",start:d(11),status:"in_progress"}),
+    T({title:"Reference check report",desc:"Summarise reference checks for shortlisted candidates.",assignee:"thor",priority:"high",amount:4,unit:"days",start:d(3),status:"submitted",submittedAt:now-HOUR,submitNote:"All five checks done, report attached."}),
+    T({title:"Payroll data reconciliation",desc:"Reconcile HR headcount against the payroll file.",assignee:"loki",priority:"high",amount:6,unit:"days",start:d(9),status:"completed",qualityOn:true,ratings:{accuracy:4,completeness:4,compliance:5,presentation:3,independence:3},submittedAt:d(1)}),
+    T({title:"Training feedback analysis",desc:"Analyse feedback forms from the last training batch.",assignee:"loki",priority:"low",amount:5,unit:"days",start:d(1),status:"revision",revisions:1,messages:[{text:"Add the region-wise split and resubmit.",at:now-3*HOUR}]})
+  ];
+  return{tasks};
+}
+let db=load()||seed();
+if(!mem)save();
+let S={user:null,tab:"tasks",sel:null,member:null,drawer:null,err:""};
+const $app=document.getElementById("app");
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const byId=id=>db.tasks.find(t=>t.id===id);
+const members=()=>Object.entries(CFG.users).filter(([,u])=>u.role==="member");
+const nm=u=>CFG.users[u]?CFG.users[u].name:u;
+const AVC={odin:"#7C3AED",tony:"#E8590C",thor:"#2457D6",loki:"#1E8E3E"};
+const av=u=>`<span class="av" style="--c:${AVC[u]||"#555"}">${esc(nm(u)[0])}</span>`;
+const EMB=`<svg class="emb" viewBox="0 0 40 40" aria-hidden="true"><polygon points="20,1 25,12 37,8 30,19 39,26 27,27 26,39 20,30 14,39 13,27 1,26 10,19 3,8 15,12" fill="#FFD60A" stroke="#101828" stroke-width="2.5" stroke-linejoin="round"/><path d="M22 9 L13 22 h6 l-2 9 l10 -14 h-6 z" fill="#E63946" stroke="#101828" stroke-width="2" stroke-linejoin="round"/></svg>`;
+const prioLabel=p=>p[0].toUpperCase()+p.slice(1)+" · "+CFG.priority[p];
+
+function stateOf(t,now){
+  const late=isLate(t,now);
+  if(t.status==="completed")return{l:"Completed"+(t.submittedAt>t.deadlineAt?" (late)":""),c:"done"};
+  if(t.status==="partial")return{l:"Partially done"+(t.submittedAt>t.deadlineAt?" (late)":""),c:"part"};
+  if(t.status==="submitted")return{l:late?"Awaiting review (late)":"Awaiting review",c:late?"late":""};
+  if(t.status==="revision")return{l:late?"Revision requested (late)":"Revision requested",c:late?"late":"rev"};
+  return late?{l:"Late",c:"late"}:{l:"In progress",c:""};
+}
+function taskRow(t,showWho){
+  const s=stateOf(t,Date.now());
+  return `<button class="row" data-act="open" data-id="${t.id}"><span class="stripe ${t.priority}"></span>
+  <span><span class="t">${esc(t.title)}</span><span class="meta">${showWho?`<span>${av(t.assignee)}${esc(nm(t.assignee))}</span>`:""}<span>${prioLabel(t.priority)}</span><span>Due ${fmtDue(t)}</span>${t.qualityOn?"<span>Quality scored</span>":""}</span></span>
+  <span class="pill ${s.c}">${s.l}</span></button>`;
+}
+function summaryTiles(sc){
+  return `<div class="sum">
+  <div class="tile"><div class="k">Completion rate</div><div class="v">${sc.rate===null?"n/a":Math.round(sc.rate)+"%"}</div><div class="s">Score ${sc.rateScore===null?"n/a":sc.rateScore+" of 6"}</div></div>
+  <div class="tile"><div class="k">Timeliness</div><div class="v">${f1(sc.timeliness)}</div><div class="s">Average of 6, priority-weighted</div></div>
+  <div class="tile"><div class="k">Quality</div><div class="v">${f1(sc.quality)}</div><div class="s">Average of 6, scored tasks only</div></div></div>`;
+}
+function scoreTable(tasks){
+  const now=Date.now();
+  const rows=tasks.filter(t=>isAccepted(t)||timeliness(t,now)===0).sort((a,b)=>b.deadlineAt-a.deadlineAt);
+  if(!rows.length)return `<div class="empty">No scored tasks yet. Scores appear here once the supervisor accepts a task.</div>`;
+  return `<div class="tblwrap"><table><thead><tr><th>Task</th><th>Priority</th><th>Result</th><th>Finished</th><th>Timeliness</th><th>Quality</th></tr></thead><tbody>`+
+  rows.map(t=>{const acc=isAccepted(t);
+    return `<tr><td>${esc(t.title)}</td><td>${prioLabel(t.priority)}</td><td>${acc?(t.status==="completed"?"Full credit":"Half credit"):"Open, overrun"}</td>
+    <td>${acc?fmtD(t.submittedAt):"Not finished"}</td><td>${timeliness(t,now)}${acc?"":" (auto)"}</td><td>${acc?f1(qualityAvg(t)):"n/a"}</td></tr>`}).join("")+`</tbody></table></div>
+  <p class="hint">Completion rate counts accepted tasks and overdue open tasks, weighted by priority (full = 1, partial = 0.5). Timeliness and quality are priority-weighted averages. Late work is penalised only in timeliness.</p>`;
+}
+
+/* ===== Shell ===== */
+function render(){
+  if(!S.user){$app.innerHTML=loginView();return}
+  const u=CFG.users[S.user];
+  const head=`<div class="top"><span class="brand">${EMB}Mission Board</span><span class="who">${av(S.user)}${esc(u.name)} · ${u.role}</span><button class="btn sm" data-act="logout">Log out</button></div>`;
+  const body=u.role==="supervisor"?supView():memView();
+  $app.innerHTML=head+`<div class="wrap">${body}</div>`+footer()+(S.drawer?drawerView():"");
+}
+function loginView(){
+  return `<div class="login"><form class="login-card" id="loginForm">${EMB}<h1>Mission Board</h1>
+  <p class="hint">Sign in to your hero account. Odin is the supervisor; Tony, Thor and Loki are members. Password is the same as the username.</p>
+  <label for="lu">Username<input id="lu" type="text" autocomplete="username" autocapitalize="none"></label>
+  <label for="lp">Password<input id="lp" type="password" autocomplete="current-password"></label>
+  <div class="err" id="lerr">${esc(S.err)}</div><button class="btn primary" type="submit">Sign in</button></form></div>`;
+}
+function footer(){
+  if(CFG.users[S.user].role!=="supervisor")return "";
+  return `<div class="foot">Prototype data is stored in this browser only. <button data-act="reseed">Reset to sample data</button> · <button data-act="clear">Clear all tasks</button></div>`;
+}
+</script>
+<script>
+/* ===== Supervisor views ===== */
+function tabsHtml(list,cur){return `<div class="tabs" role="tablist">`+list.map(([k,l,n])=>`<button class="tab" role="tab" aria-selected="${k===cur}" data-act="tab" data-k="${k}">${l}${n===undefined?"":`<span class="n">${n}</span>`}</button>`).join("")+`</div>`}
+function supView(){
+  const now=Date.now();
+  const tabs=tabsHtml([["tasks","Tasks",db.tasks.length],["members","Members",members().length]],S.tab==="members"?"members":"tasks");
+  if(S.tab==="members"){
+    if(S.member){
+      const ts=db.tasks.filter(t=>t.assignee===S.member).sort((a,b)=>a.deadlineAt-b.deadlineAt);
+      return tabs+`<button class="back" data-act="backm">Back to members</button><h2 style="margin-bottom:12px">${esc(nm(S.member))}</h2>`+summaryTiles(memberScores(ts,now))+
+        `<h3 style="margin:14px 0 8px">Tasks</h3><div class="list">${ts.length?ts.map(t=>taskRow(t,false)).join(""):'<div class="empty">No tasks assigned.</div>'}</div><h3 style="margin:18px 0 8px">Scores</h3>${scoreTable(ts)}`;
+    }
+    return tabs+`<div class="cards">`+members().map(([k,u])=>{
+      const ts=db.tasks.filter(t=>t.assignee===k);
+      const prog=ts.filter(t=>!isAccepted(t)&&!isLate(t,now)).length,late=ts.filter(t=>isLate(t,now)).length,done=ts.filter(isAccepted).length;
+      return `<button class="card" data-act="member" data-k="${k}"><div class="who-line">${av(k)}<h3>${esc(u.name)}</h3></div><div class="counts"><span><b>${prog}</b>In progress</span><span><b>${late}</b>Late</span><span><b>${done}</b>Completed</span></div></button>`}).join("")+`</div>`;
+  }
+  const ts=[...db.tasks].sort((a,b)=>a.deadlineAt-b.deadlineAt);
+  return tabs+`<div class="bar"><button class="btn primary" data-act="new">New task</button></div><div class="list">${ts.length?ts.map(t=>taskRow(t,true)).join(""):'<div class="empty">No tasks yet. Create the first task and assign it to a member.</div>'}</div>`;
+}
+/* ===== Member views ===== */
+function memView(){
+  const now=Date.now(),mine=db.tasks.filter(t=>t.assignee===S.user);
+  const cur=mine.filter(t=>!isAccepted(t)&&!isLate(t,now)),late=mine.filter(t=>isLate(t,now)),done=mine.filter(isAccepted);
+  const k=["current","late","completed","score"].includes(S.tab)?S.tab:"current";
+  const tabs=tabsHtml([["current","Current",cur.length],["late","Late",late.length],["completed","Completed",done.length],["score","My scores"]],k);
+  const list=(a,msg)=>`<div class="list">${a.length?a.sort((x,y)=>x.deadlineAt-y.deadlineAt).map(t=>taskRow(t,false)).join(""):`<div class="empty">${msg}</div>`}</div>`;
+  if(k==="current")return tabs+list(cur,"All clear. No missions in progress.");
+  if(k==="late")return tabs+list(late,"No late tasks. Nice work.");
+  if(k==="completed")return tabs+list(done,"Completed tasks will appear here after your supervisor accepts them.");
+  return tabs+summaryTiles(memberScores(mine,now))+scoreTable(mine);
+}
+/* ===== Drawer ===== */
+function likertHtml(t){
+  return CFG.criteria.map(([k,l])=>`<div class="likert"><div class="lab">${l}</div><div class="opts">`+[1,2,3,4,5,6].map(n=>`<label title="${CFG.likert[n-1]}"><input type="radio" name="r_${k}" value="${n}"><span>${n}</span></label>`).join("")+`</div></div>`).join("")+`<div class="hint">1 = very poor, 6 = excellent</div>`;
+}
+function extOptions(t){return (isHourly(t)?["hours","days"]:["days","weeks","months"]).map(u=>`<option>${u}</option>`).join("")}
+function drawerView(){
+  const dr=S.drawer;
+  let inner="";
+  if(dr.type==="new")inner=newTaskForm();
+  else{const t=byId(dr.id);if(!t){S.drawer=null;return ""}inner=taskDetail(t)}
+  return `<div class="scrim" data-act="scrim"><aside class="drawer" role="dialog" aria-modal="true">${inner}</aside></div>`;
+}
+function newTaskForm(){
+  return `<div style="display:flex;justify-content:space-between;align-items:center"><h2>New task</h2><button class="btn sm" data-act="close">Close</button></div>
+  <form id="newForm" style="display:grid;gap:12px">
+  <label for="nt">Title<input id="nt" type="text" required></label>
+  <label for="nd">Description<textarea id="nd"></textarea></label>
+  <div class="two"><label for="na">Assign to<select id="na">${members().map(([k,u])=>`<option value="${k}">${u.name}</option>`).join("")}</select></label>
+  <label for="np">Priority<select id="np">${Object.keys(CFG.priority).map(p=>`<option value="${p}"${p==="medium"?" selected":""}>${prioLabel(p)}</option>`).join("")}</select></label></div>
+  <div class="two"><label for="nn">Time allowed<input id="nn" type="number" min="1" step="1" value="5" required></label>
+  <label for="nu">Unit<select id="nu"><option>hours</option><option selected>days</option><option>weeks</option><option>months</option></select></label></div>
+  <label class="sw" for="nq"><input id="nq" type="checkbox"> Score quality on this task</label>
+  <div class="err" id="nerr"></div><button class="btn primary" type="submit">Assign task</button></form>`;
+}
+function taskDetail(t){
+  const now=Date.now(),sup=CFG.users[S.user].role==="supervisor",s=stateOf(t,now);
+  let h=`<div style="display:flex;justify-content:space-between;align-items:start;gap:10px"><div><h2>${esc(t.title)}</h2><span class="pill ${s.c}">${s.l}</span></div><button class="btn sm" data-act="close">Close</button></div>
+  <p style="margin:0">${esc(t.desc)||'<span class="hint">No description.</span>'}</p>
+  <dl class="kv"><dt>Assigned to</dt><dd>${esc(nm(t.assignee))}</dd><dt>Priority</dt><dd>${prioLabel(t.priority)} (weight)</dd><dt>Assigned on</dt><dd>${fmtDT(t.startAt)}</dd><dt>Time allowed</dt><dd>${t.amount} ${t.unit}${t.extensions.length?` (extended ${t.extensions.length}×)`:""}</dd><dt>Deadline</dt><dd>${fmtDue(t)}</dd><dt>Quality scored</dt><dd>${t.qualityOn?"Yes":"No"}</dd><dt>Revisions</dt><dd>${t.revisions}</dd>${t.submittedAt?`<dt>Submitted</dt><dd>${fmtDT(t.submittedAt)}</dd>`:""}</dl>`;
+  t.messages.forEach(m=>h+=`<div class="msg"><b>Supervisor:</b> ${esc(m.text)}</div>`);
+  if(t.submitNote)h+=`<div class="msg" style="border-color:var(--accent)"><b>${esc(nm(t.assignee))}:</b> ${esc(t.submitNote)}</div>`;
+  if(isAccepted(t)){
+    h+=`<div class="box"><h3>Scores</h3><dl class="kv"><dt>Result</dt><dd>${t.status==="completed"?"Fully completed (full credit)":"Partially done (half credit)"}</dd><dt>Timeliness</dt><dd>${timeliness(t,now)} of 6</dd><dt>Quality</dt><dd>${t.qualityOn?f1(qualityAvg(t))+" of 6":"Not scored"}</dd></dl>`;
+    if(t.qualityOn&&t.ratings)h+=`<dl class="kv">`+CFG.criteria.map(([k,l])=>`<dt>${l}</dt><dd>${t.ratings[k]} · ${CFG.likert[t.ratings[k]-1]}</dd>`).join("")+`</dl>`;
+    return h+`</div>`;
+  }
+  if(sup){
+    if(t.status==="submitted")h+=`<div class="box"><h3>Review submission</h3>
+      <label class="sw"><input type="radio" name="res" value="completed" checked> Accept as fully completed</label>
+      <label class="sw"><input type="radio" name="res" value="partial"> Accept as partially done (half credit)</label>
+      <label class="sw" for="qt"><input id="qt" type="checkbox" ${t.qualityOn?"checked":""}> Score quality on this task</label>
+      <div id="qbox" style="display:${t.qualityOn?"grid":"none"};gap:10px">${likertHtml(t)}</div>
+      <div class="err" id="rerr"></div><button class="btn primary" data-act="accept" data-id="${t.id}">Accept task</button></div>
+      <div class="box"><h3>Send back for revision</h3><label for="rm">Message to ${esc(nm(t.assignee))}<textarea id="rm"></textarea></label>
+      <div class="two"><label for="ra">Extend deadline by (optional)<input id="ra" type="number" min="0" step="1" value="0"></label><label for="ru">Unit<select id="ru">${extOptions(t)}</select></label></div>
+      <button class="btn danger" data-act="reject" data-id="${t.id}">Reject and request revision</button></div>`;
+    else h+=`<div class="box"><h3>Task settings</h3><label class="sw" for="qt2"><input id="qt2" type="checkbox" data-act="qtoggle" data-id="${t.id}" ${t.qualityOn?"checked":""}> Score quality on this task</label>
+      <div class="two"><label for="ea">Extend deadline by<input id="ea" type="number" min="1" step="1" value="1"></label><label for="eu">Unit<select id="eu">${extOptions(t)}</select></label></div>
+      <button class="btn" data-act="extend" data-id="${t.id}">Extend deadline</button></div>`;
+  }else if(t.status==="in_progress"||t.status==="revision"){
+    h+=`<div class="box"><h3>${t.status==="revision"?"Submit again":"Submit for review"}</h3><label for="sn">Note to supervisor (optional)<textarea id="sn"></textarea></label><button class="btn primary" data-act="submit" data-id="${t.id}">Submit for review</button></div>`;
+  }else h+=`<div class="box"><h3>Waiting for review</h3><p class="hint" style="margin:0">Your supervisor will accept the task or send it back with a message.</p></div>`;
+  return h;
+}
+</script>
+<script>
+/* ===== Actions ===== */
+function addExtension(t,amount,unit){
+  if(!(amount>0))return;
+  if(isHourly(t))t.deadlineAt+=amount*UNIT[unit];
+  else t.deadlineAt=endOfDay(t.deadlineAt+Math.max(1,Math.round(amount*UNIT[unit]/DAY))*DAY);
+  t.extensions.push({amount,unit,at:Date.now()});
+}
+const val=id=>{const e=document.getElementById(id);return e?e.value:""};
+function doAccept(t){
+  const res=(document.querySelector('input[name="res"]:checked')||{}).value||"completed";
+  const q=document.getElementById("qt").checked;
+  let ratings=null;
+  if(q){
+    ratings={};
+    for(const[k]of CFG.criteria){const r=document.querySelector(`input[name="r_${k}"]:checked`);if(!r){document.getElementById("rerr").textContent="Rate all five quality criteria, or turn quality scoring off.";return}ratings[k]=+r.value}
+  }
+  t.qualityOn=q;t.ratings=ratings;t.status=res;t.reviewedAt=Date.now();
+  save();S.drawer=null;render();pow(res==="completed"?"Mission complete!":"Partly done!");
+}
+function doReject(t){
+  const m=val("rm").trim();
+  if(!m){alert_("Write a short message so the member knows what to fix.");return}
+  t.messages.push({text:m,at:Date.now()});t.status="revision";t.revisions++;t.submittedAt=null;t.submitNote="";
+  addExtension(t,+val("ra"),val("ru"));
+  save();S.drawer=null;render();pow("Back to the lab!");
+}
+function alert_(msg){const e=document.getElementById("rerr");if(e)e.textContent=msg}
+function doSubmit(t){t.status="submitted";t.submittedAt=Date.now();t.submitNote=val("sn").trim();save();S.drawer=null;render();pow("Sent!")}
+function doCreate(){
+  const title=val("nt").trim(),n=+val("nn");
+  if(!title||!(n>=1)){document.getElementById("nerr").textContent="Enter a title and a time allowed of at least 1.";return}
+  const unit=val("nu"),start=Date.now();
+  db.tasks.push({id:uid(),title,desc:val("nd").trim(),assignee:val("na"),priority:val("np"),amount:n,unit,qualityOn:document.getElementById("nq").checked,
+    ratings:null,revisions:0,extensions:[],messages:[],submittedAt:null,submitNote:"",startAt:start,deadlineAt:calcDeadline(start,n,unit),status:"in_progress"});
+  save();S.drawer=null;S.tab="tasks";render();
+}
+function pow(txt){const d=document.createElement("div");d.className="toast";d.innerHTML="<span>"+txt+"</span>";document.body.appendChild(d);setTimeout(()=>d.remove(),1400)}
+/* ===== Events ===== */
+$app.addEventListener("click",e=>{
+  const el=e.target.closest("[data-act]");if(!el)return;
+  const a=el.dataset.act,id=el.dataset.id;
+  if(a==="scrim"){if(e.target!==el)return;S.drawer=null;return render()}
+  if(a==="logout"){S.user=null;S.drawer=null;S.member=null;return render()}
+  if(a==="tab"){S.tab=el.dataset.k;S.member=null;return render()}
+  if(a==="open"){S.drawer={type:"task",id};return render()}
+  if(a==="close"){S.drawer=null;return render()}
+  if(a==="new"){S.drawer={type:"new"};return render()}
+  if(a==="member"){S.member=el.dataset.k;return render()}
+  if(a==="backm"){S.member=null;return render()}
+  if(a==="accept")return doAccept(byId(id));
+  if(a==="reject")return doReject(byId(id));
+  if(a==="submit")return doSubmit(byId(id));
+  if(a==="extend"){const t=byId(id);addExtension(t,+val("ea"),val("eu"));save();return render()}
+  if(a==="reseed"){db=seed();save();S.member=null;return render()}
+  if(a==="clear"){db={tasks:[]};save();S.member=null;return render()}
+});
+$app.addEventListener("change",e=>{
+  const el=e.target;
+  if(el.id==="qt"){document.getElementById("qbox").style.display=el.checked?"grid":"none"}
+  if(el.dataset&&el.dataset.act==="qtoggle"){const t=byId(el.dataset.id);t.qualityOn=el.checked;save();render()}
+});
+$app.addEventListener("submit",e=>{
+  e.preventDefault();
+  if(e.target.id==="loginForm"){
+    const u=val("lu").trim().toLowerCase(),p=val("lp").trim().toLowerCase();
+    if(CFG.users[u]&&p===u){S.user=u;S.err="";S.tab=CFG.users[u].role==="supervisor"?"tasks":"current";S.member=null;render()}
+    else{S.err="Username or password is incorrect.";document.getElementById("lerr").textContent=S.err}
+  }
+  if(e.target.id==="newForm")doCreate();
+});
+document.addEventListener("keydown",e=>{if(e.key==="Escape"&&S.drawer){S.drawer=null;render()}});
+setInterval(()=>{if(S.user&&!S.drawer)render()},60000);
+render();
+</script>
+</body>
+</html>
