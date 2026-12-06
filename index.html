@@ -154,6 +154,7 @@ td{border-bottom-color:var(--line)}
 </head>
 <body>
 <div id="app"></div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.57.0/dist/umd/supabase.js"></script>
 <script>
 "use strict";
 /* ===== Config (edit here) ===== */
@@ -170,17 +171,10 @@ const CFG={
     ["independence","Independence (little rework or follow-up)"]
   ],
   likert:["Very poor","Poor","Fair","Good","Very good","Excellent"],
-  users:{odin:{name:"Odin",role:"supervisor"},tony:{name:"Tony",role:"member"},thor:{name:"Thor",role:"member"},loki:{name:"Loki",role:"member"}}
+  users:{}
 };
 const HOUR=36e5,DAY=864e5;
 const UNIT={hours:HOUR,days:DAY,weeks:7*DAY,months:30*DAY};
-
-/* ===== Storage (localStorage with in-memory fallback) ===== */
-const KEY="tts_v01";
-let mem=null;
-function load(){try{const s=localStorage.getItem(KEY);if(s)return JSON.parse(s)}catch(e){}return mem}
-function save(){try{localStorage.setItem(KEY,JSON.stringify(db))}catch(e){}mem=JSON.parse(JSON.stringify(db))}
-function uid(){return"t"+Date.now().toString(36)+Math.random().toString(36).slice(2,6)}
 
 /* ===== Dates ===== */
 const startOfDay=t=>{const d=new Date(t);d.setHours(0,0,0,0);return d.getTime()};
@@ -255,25 +249,87 @@ function memberScores(tasks,now){
 const f1=x=>x===null||x===undefined?"n/a":(Math.round(x*10)/10).toFixed(1);
 </script>
 <script>
-/* ===== Seed data ===== */
-function seed(){
-  const now=Date.now(),d=n=>now-n*DAY;
-  const T=(o)=>{const start=o.start;const t=Object.assign({id:uid(),desc:"",qualityOn:false,ratings:null,revisions:0,extensions:[],messages:[],submittedAt:null,submitNote:""},o);
-    t.startAt=start;t.deadlineAt=calcDeadline(start,o.amount,o.unit);delete t.start;return t};
-  const tasks=[
-    T({title:"Draft leave policy circular",desc:"Draft the revised leave circular for HO and field staff.",assignee:"tony",priority:"high",amount:5,unit:"days",start:d(8),status:"completed",qualityOn:true,ratings:{accuracy:6,completeness:5,compliance:5,presentation:5,independence:5},submittedAt:d(4)}),
-    T({title:"Monthly attrition summary",desc:"Region-wise attrition figures for the monthly report.",assignee:"tony",priority:"medium",amount:3,unit:"days",start:d(6),status:"partial",submittedAt:d(3)}),
-    T({title:"Update branch staff tracker",desc:"Refresh the roster for all branches in the assigned region.",assignee:"tony",priority:"low",amount:7,unit:"days",start:d(2),status:"in_progress"}),
-    T({title:"Prepare exam hall plan",desc:"Seating and invigilation plan for the written exam.",assignee:"thor",priority:"medium",amount:10,unit:"days",start:d(11),status:"in_progress"}),
-    T({title:"Reference check report",desc:"Summarise reference checks for shortlisted candidates.",assignee:"thor",priority:"high",amount:4,unit:"days",start:d(3),status:"submitted",submittedAt:now-HOUR,submitNote:"All five checks done, report attached."}),
-    T({title:"Payroll data reconciliation",desc:"Reconcile HR headcount against the payroll file.",assignee:"loki",priority:"high",amount:6,unit:"days",start:d(9),status:"completed",qualityOn:true,ratings:{accuracy:4,completeness:4,compliance:5,presentation:3,independence:3},submittedAt:d(1)}),
-    T({title:"Training feedback analysis",desc:"Analyse feedback forms from the last training batch.",assignee:"loki",priority:"low",amount:5,unit:"days",start:d(1),status:"revision",revisions:1,messages:[{text:"Add the region-wise split and resubmit.",at:now-3*HOUR}]})
-  ];
-  return{tasks};
+/* ===== Supabase connection =====
+   The publishable key is public by design: row-level security in the database protects the data.
+   Never put the secret / service_role key in this file. */
+const SUPABASE_URL="https://lmhpytxuknlbktcqkbsj.supabase.co";
+const SUPABASE_KEY="sb_publishable_wGiwW0JrCVh3tZm1yJ_dpQ_lrS50usZ";
+const EMAIL_DOMAIN="@missionboard.local";
+const sb=(window.supabase&&window.supabase.createClient)?window.supabase.createClient(SUPABASE_URL,SUPABASE_KEY):null;
+let ME=null; // {id, username}
+const uidName={};
+const ck=r=>{if(r.error)throw new Error(r.error.message);return r.data};
+
+const api={
+  async restore(){
+    const {data}=await sb.auth.getSession();
+    if(!data.session)return false;
+    ME={id:data.session.user.id};return true;
+  },
+  async login(username,password){
+    const r=await sb.auth.signInWithPassword({email:username.trim().toLowerCase()+EMAIL_DOMAIN,password});
+    if(r.error)throw new Error("Username or password is incorrect.");
+    ME={id:r.data.user.id};
+  },
+  async logout(){await sb.auth.signOut();ME=null},
+  async loadAll(){
+    const [pr,tk,rt,ms,ex]=await Promise.all([
+      sb.from("profiles").select("*"),
+      sb.from("tasks").select("*"),
+      sb.from("quality_ratings").select("*"),
+      sb.from("task_messages").select("*").order("created_at"),
+      sb.from("task_extensions").select("*").order("created_at")
+    ]);
+    const profiles=ck(pr),tasks=ck(tk),ratings=ck(rt),msgs=ck(ms),exts=ck(ex);
+    CFG.users={};
+    for(const k in uidName)delete uidName[k];
+    profiles.forEach(p=>{CFG.users[p.username]={id:p.id,name:p.full_name,role:p.role};uidName[p.id]=p.username});
+    const me=profiles.find(p=>p.id===ME.id);
+    if(!me)throw new Error("No profile found for this account. Run the seed SQL again.");
+    ME.username=me.username;
+    db.tasks=tasks.map(t=>{
+      const rs=ratings.filter(r=>r.task_id===t.id);
+      return{id:t.id,title:t.title,desc:t.description,assignee:uidName[t.assignee_id]||"?",priority:t.priority,amount:t.amount,unit:t.unit,
+        qualityOn:t.quality_on,startAt:Date.parse(t.start_at),deadlineAt:Date.parse(t.deadline_at),status:t.status,
+        submittedAt:t.submitted_at?Date.parse(t.submitted_at):null,submitNote:t.submit_note||"",revisions:t.revisions,
+        extensions:exts.filter(e=>e.task_id===t.id),messages:msgs.filter(m=>m.task_id===t.id).map(m=>({text:m.body,at:Date.parse(m.created_at)})),
+        ratings:rs.length?Object.fromEntries(rs.map(r=>[r.criterion,r.score])):null};
+    });
+    return me.username;
+  },
+  async createTask(t){
+    ck(await sb.from("tasks").insert({title:t.title,description:t.desc,assignee_id:CFG.users[t.assignee].id,created_by:ME.id,priority:t.priority,
+      amount:t.amount,unit:t.unit,quality_on:t.qualityOn,start_at:new Date(t.startAt).toISOString(),deadline_at:new Date(t.deadlineAt).toISOString(),status:"in_progress"}));
+  },
+  async submit(id,note){ck(await sb.rpc("submit_task",{p_task:id,p_note:note||""}))},
+  async accept(id,res,q,ratings){
+    if(q){
+      const rows=Object.entries(ratings).map(([criterion,score])=>({task_id:id,criterion,score}));
+      ck(await sb.from("quality_ratings").upsert(rows,{onConflict:"task_id,criterion"}));
+    }else ck(await sb.from("quality_ratings").delete().eq("task_id",id));
+    ck(await sb.from("tasks").update({status:res,quality_on:q,reviewed_at:new Date().toISOString()}).eq("id",id));
+  },
+  async reject(t,message,amount,unit){
+    const upd={status:"revision",revisions:t.revisions+1,submitted_at:null,submit_note:""};
+    if(amount>0)upd.deadline_at=new Date(extendedDeadline(t,amount,unit)).toISOString();
+    ck(await sb.from("tasks").update(upd).eq("id",t.id));
+    ck(await sb.from("task_messages").insert({task_id:t.id,body:message}));
+    if(amount>0)ck(await sb.from("task_extensions").insert({task_id:t.id,amount,unit}));
+  },
+  async extend(t,amount,unit){
+    ck(await sb.from("tasks").update({deadline_at:new Date(extendedDeadline(t,amount,unit)).toISOString()}).eq("id",t.id));
+    ck(await sb.from("task_extensions").insert({task_id:t.id,amount,unit}));
+  },
+  async setQuality(id,on){ck(await sb.from("tasks").update({quality_on:on}).eq("id",id))}
+};
+function extendedDeadline(t,amount,unit){
+  if(isHourly(t))return t.deadlineAt+amount*UNIT[unit];
+  return endOfDay(t.deadlineAt+Math.max(1,Math.round(amount*UNIT[unit]/DAY))*DAY);
 }
-let db=load()||seed();
-if(!mem)save();
-let S={user:null,tab:"tasks",sel:null,member:null,drawer:null,err:""};
+</script>
+<script>
+let db={tasks:[]};
+let S={user:null,tab:"tasks",sel:null,member:null,drawer:null,err:"",booting:true,banner:""};
 const $app=document.getElementById("app");
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const byId=id=>db.tasks.find(t=>t.id===id);
@@ -317,11 +373,12 @@ function scoreTable(tasks){
 
 /* ===== Shell ===== */
 function render(){
+  if(S.booting){$app.innerHTML=`<div class="login"><div class="login-card">${EMB}<h1>Mission Board</h1><p class="hint">Loading...</p></div></div>`;return}
   if(!S.user){$app.innerHTML=loginView();return}
   const u=CFG.users[S.user];
-  const head=`<div class="top"><span class="brand">${EMB}Mission Board</span><span class="who">${av(S.user)}${esc(u.name)} · ${u.role}</span><button class="btn sm" data-act="logout">Log out</button></div>`;
+  const head=`<div class="top"><span class="brand">${EMB}Mission Board</span><span class="who">${av(S.user)}${esc(u.name)} · ${u.role}</span><button class="btn sm" data-act="refresh">Refresh</button><button class="btn sm" data-act="logout">Log out</button></div>`;
   const body=u.role==="supervisor"?supView():memView();
-  $app.innerHTML=head+`<div class="wrap">${body}</div>`+footer()+(S.drawer?drawerView():"");
+  $app.innerHTML=head+`<div class="wrap">${S.banner?`<div class="msg" style="margin-bottom:12px;border-color:var(--bad)">${esc(S.banner)}</div>`:""}${body}</div>`+footer()+(S.drawer?drawerView():"");
 }
 function loginView(){
   return `<div class="login"><form class="login-card" id="loginForm">${EMB}<h1>Mission Board</h1>
@@ -330,10 +387,7 @@ function loginView(){
   <label for="lp">Password<input id="lp" type="password" autocomplete="current-password"></label>
   <div class="err" id="lerr">${esc(S.err)}</div><button class="btn primary" type="submit">Sign in</button></form></div>`;
 }
-function footer(){
-  if(CFG.users[S.user].role!=="supervisor")return "";
-  return `<div class="foot">Prototype data is stored in this browser only. <button data-act="reseed">Reset to sample data</button> · <button data-act="clear">Clear all tasks</button></div>`;
-}
+function footer(){return ""}
 </script>
 <script>
 /* ===== Supervisor views ===== */
@@ -424,48 +478,48 @@ function taskDetail(t){
 </script>
 <script>
 /* ===== Actions ===== */
-function addExtension(t,amount,unit){
-  if(!(amount>0))return;
-  if(isHourly(t))t.deadlineAt+=amount*UNIT[unit];
-  else t.deadlineAt=endOfDay(t.deadlineAt+Math.max(1,Math.round(amount*UNIT[unit]/DAY))*DAY);
-  t.extensions.push({amount,unit,at:Date.now()});
-}
 const val=id=>{const e=document.getElementById(id);return e?e.value:""};
+let bannerTimer=null;
+function banner(msg){S.banner=msg;clearTimeout(bannerTimer);bannerTimer=setTimeout(()=>{S.banner="";if(S.user)render()},6000);render()}
+async function run(fn,after){
+  try{await fn();await api.loadAll();S.drawer=null;render();if(after)after()}
+  catch(e){banner(e.message||"Something went wrong. Try again.")}
+}
+function pow(txt){const d=document.createElement("div");d.className="toast";d.innerHTML="<span>"+txt+"</span>";document.body.appendChild(d);setTimeout(()=>d.remove(),1400)}
+function setErr(id,msg){const e=document.getElementById(id);if(e)e.textContent=msg}
 function doAccept(t){
   const res=(document.querySelector('input[name="res"]:checked')||{}).value||"completed";
   const q=document.getElementById("qt").checked;
   let ratings=null;
   if(q){
     ratings={};
-    for(const[k]of CFG.criteria){const r=document.querySelector(`input[name="r_${k}"]:checked`);if(!r){document.getElementById("rerr").textContent="Rate all five quality criteria, or turn quality scoring off.";return}ratings[k]=+r.value}
+    for(const[k]of CFG.criteria){const r=document.querySelector(`input[name="r_${k}"]:checked`);if(!r)return setErr("rerr","Rate all five quality criteria, or turn quality scoring off.");ratings[k]=+r.value}
   }
-  t.qualityOn=q;t.ratings=ratings;t.status=res;t.reviewedAt=Date.now();
-  save();S.drawer=null;render();pow(res==="completed"?"Mission complete!":"Partly done!");
+  run(()=>api.accept(t.id,res,q,ratings),()=>pow(res==="completed"?"Mission complete!":"Partly done!"));
 }
 function doReject(t){
   const m=val("rm").trim();
-  if(!m){alert_("Write a short message so the member knows what to fix.");return}
-  t.messages.push({text:m,at:Date.now()});t.status="revision";t.revisions++;t.submittedAt=null;t.submitNote="";
-  addExtension(t,+val("ra"),val("ru"));
-  save();S.drawer=null;render();pow("Back to the lab!");
+  if(!m)return setErr("rerr","Write a short message so the member knows what to fix.");
+  run(()=>api.reject(t,m,Math.round(+val("ra"))||0,val("ru")),()=>pow("Back to the lab!"));
 }
-function alert_(msg){const e=document.getElementById("rerr");if(e)e.textContent=msg}
-function doSubmit(t){t.status="submitted";t.submittedAt=Date.now();t.submitNote=val("sn").trim();save();S.drawer=null;render();pow("Sent!")}
+function doSubmit(t){run(()=>api.submit(t.id,val("sn").trim()),()=>pow("Sent!"))}
 function doCreate(){
-  const title=val("nt").trim(),n=+val("nn");
-  if(!title||!(n>=1)){document.getElementById("nerr").textContent="Enter a title and a time allowed of at least 1.";return}
+  const title=val("nt").trim(),n=Math.round(+val("nn"));
+  if(!title||!(n>=1))return setErr("nerr","Enter a title and a time allowed of at least 1.");
   const unit=val("nu"),start=Date.now();
-  db.tasks.push({id:uid(),title,desc:val("nd").trim(),assignee:val("na"),priority:val("np"),amount:n,unit,qualityOn:document.getElementById("nq").checked,
-    ratings:null,revisions:0,extensions:[],messages:[],submittedAt:null,submitNote:"",startAt:start,deadlineAt:calcDeadline(start,n,unit),status:"in_progress"});
-  save();S.drawer=null;S.tab="tasks";render();
+  run(()=>api.createTask({title,desc:val("nd").trim(),assignee:val("na"),priority:val("np"),amount:n,unit,qualityOn:document.getElementById("nq").checked,startAt:start,deadlineAt:calcDeadline(start,n,unit)}),()=>{S.tab="tasks"});
 }
-function pow(txt){const d=document.createElement("div");d.className="toast";d.innerHTML="<span>"+txt+"</span>";document.body.appendChild(d);setTimeout(()=>d.remove(),1400)}
+function enter(username){
+  S.user=username;S.err="";S.tab=CFG.users[username].role==="supervisor"?"tasks":"current";S.member=null;S.drawer=null;
+}
+const reload=()=>api.loadAll().then(render).catch(()=>{});
 /* ===== Events ===== */
 $app.addEventListener("click",e=>{
   const el=e.target.closest("[data-act]");if(!el)return;
   const a=el.dataset.act,id=el.dataset.id;
   if(a==="scrim"){if(e.target!==el)return;S.drawer=null;return render()}
-  if(a==="logout"){S.user=null;S.drawer=null;S.member=null;return render()}
+  if(a==="logout"){api.logout().finally(()=>{S.user=null;S.drawer=null;S.member=null;db.tasks=[];render()});return}
+  if(a==="refresh"){S.drawer=null;return reload()}
   if(a==="tab"){S.tab=el.dataset.k;S.member=null;return render()}
   if(a==="open"){S.drawer={type:"task",id};return render()}
   if(a==="close"){S.drawer=null;return render()}
@@ -475,27 +529,32 @@ $app.addEventListener("click",e=>{
   if(a==="accept")return doAccept(byId(id));
   if(a==="reject")return doReject(byId(id));
   if(a==="submit")return doSubmit(byId(id));
-  if(a==="extend"){const t=byId(id);addExtension(t,+val("ea"),val("eu"));save();return render()}
-  if(a==="reseed"){db=seed();save();S.member=null;return render()}
-  if(a==="clear"){db={tasks:[]};save();S.member=null;return render()}
+  if(a==="extend"){const t=byId(id),n=Math.round(+val("ea"));if(!(n>=1))return;return run(()=>api.extend(t,n,val("eu")))}
 });
 $app.addEventListener("change",e=>{
   const el=e.target;
   if(el.id==="qt"){document.getElementById("qbox").style.display=el.checked?"grid":"none"}
-  if(el.dataset&&el.dataset.act==="qtoggle"){const t=byId(el.dataset.id);t.qualityOn=el.checked;save();render()}
+  if(el.dataset&&el.dataset.act==="qtoggle"){const id=el.dataset.id,on=el.checked;run(()=>api.setQuality(id,on))}
 });
-$app.addEventListener("submit",e=>{
+$app.addEventListener("submit",async e=>{
   e.preventDefault();
   if(e.target.id==="loginForm"){
-    const u=val("lu").trim().toLowerCase(),p=val("lp").trim().toLowerCase();
-    if(CFG.users[u]&&p===u){S.user=u;S.err="";S.tab=CFG.users[u].role==="supervisor"?"tasks":"current";S.member=null;render()}
-    else{S.err="Username or password is incorrect.";document.getElementById("lerr").textContent=S.err}
+    const u=val("lu").trim().toLowerCase(),p=val("lp");
+    const btn=e.target.querySelector("button[type=submit]");btn.disabled=true;
+    try{await api.login(u,p);const name=await api.loadAll();enter(name);render()}
+    catch(err){S.err=err.message;setErr("lerr",S.err);btn.disabled=false}
   }
   if(e.target.id==="newForm")doCreate();
 });
 document.addEventListener("keydown",e=>{if(e.key==="Escape"&&S.drawer){S.drawer=null;render()}});
-setInterval(()=>{if(S.user&&!S.drawer)render()},60000);
-render();
+document.addEventListener("visibilitychange",()=>{if(!document.hidden&&S.user&&!S.drawer)reload()});
+setInterval(()=>{if(S.user&&!S.drawer)reload()},60000);
+/* ===== Boot ===== */
+(async()=>{
+  if(!sb){S.booting=false;S.err="Could not load the Supabase library. Check your internet connection and reload.";return render()}
+  try{if(await api.restore()){const name=await api.loadAll();enter(name)}}catch(e){S.user=null}
+  S.booting=false;render();
+})();
 </script>
 </body>
 </html>
