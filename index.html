@@ -18,6 +18,7 @@ h1,h2,h3{font-family:var(--f);margin:0;text-wrap:balance;letter-spacing:-.015em;
 button,input,select,textarea{font:inherit;color:inherit}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+.pick{border:1px solid var(--line,#d6dbe5);border-radius:8px;padding:10px 12px;display:grid;gap:8px;margin:0}.pick legend{font-weight:600;font-size:13px;padding:0 4px}.avs{display:inline-flex;gap:3px;align-items:center;margin-right:6px}
 </style>
 <style>
 #app{min-height:100%;display:flex;flex-direction:column}
@@ -151,6 +152,8 @@ const CFG={
     ["presentation","Clarity and presentation"],
     ["independence","Independence (little rework or follow-up)"]
   ],
+  taskWeights:{timeliness:0.5,quality:0.5},   // task score = weighted average of the elements that are tracked
+  overall:{tasks:0.5,completion:0.5},         // overall = average task score + completion score
   likert:["Very poor","Poor","Fair","Good","Very good","Excellent"],
   users:{}
 };
@@ -211,21 +214,37 @@ const wavg=(items)=>{ // items: [value, weight]
   const w=items.reduce((a,x)=>a+x[1],0);
   return w?items.reduce((a,x)=>a+x[0]*x[1],0)/w:null;
 };
-// Member summary: priority-weighted completion rate, timeliness and quality
-function memberScores(tasks,now){
-  const counted=tasks.filter(t=>isAccepted(t)||isLate(t,now));
+// Task score for one person on one task: average of timeliness and quality; if only one is tracked, that one
+function taskScore(t,now){
+  const tl=timeliness(t,now);
+  const q=isAccepted(t)?qualityAvg(t):null;
+  const parts=[];
+  if(tl!==null)parts.push([tl,CFG.taskWeights.timeliness]);
+  if(q!==null)parts.push([q,CFG.taskWeights.quality]);
+  return wavg(parts);
+}
+// Member summary over their assignments (priority-weighted)
+function memberScores(items,now){
+  const counted=items.filter(t=>isAccepted(t)||isLate(t,now));
   const den=counted.reduce((a,t)=>a+pw(t),0);
   const num=counted.reduce((a,t)=>a+pw(t)*credit(t),0);
   const rate=den?num/den*100:null;
-  const tl=[],ql=[];
-  tasks.forEach(t=>{
+  const rateScore=rate===null?null:completionScore(rate);
+  const tl=[],ql=[],ts=[];
+  items.forEach(t=>{
     const s=timeliness(t,now);
     if(s!==null)tl.push([s,pw(t)]);
     const q=qualityAvg(t);
     if(q!==null&&isAccepted(t))ql.push([q,pw(t)]);
+    const k=taskScore(t,now);
+    if(k!==null)ts.push([k,pw(t)]);
   });
-  return{rate,rateScore:rate===null?null:completionScore(rate),timeliness:wavg(tl),quality:wavg(ql),
-    counted:counted.length,accepted:tasks.filter(isAccepted).length};
+  const taskAvg=wavg(ts);
+  const parts=[];
+  if(taskAvg!==null)parts.push([taskAvg,CFG.overall.tasks]);
+  if(rateScore!==null)parts.push([rateScore,CFG.overall.completion]);
+  return{rate,rateScore,timeliness:wavg(tl),quality:wavg(ql),taskAvg,overall:wavg(parts),
+    counted:counted.length,accepted:items.filter(isAccepted).length};
 }
 const f1=x=>x===null||x===undefined?"n/a":(Math.round(x*10)/10).toFixed(1);
 </script>
@@ -240,6 +259,9 @@ const sb=(window.supabase&&window.supabase.createClient)?window.supabase.createC
 let ME=null; // {id, username}
 const uidName={};
 const ck=r=>{if(r.error)throw new Error(r.error.message);return r.data};
+const iso=t=>new Date(t).toISOString();
+const newId=()=>(crypto.randomUUID?crypto.randomUUID():"xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g,c=>{const r=Math.random()*16|0;return(c==="x"?r:(r&3|8)).toString(16)}));
+const supervisorProfile=()=>Object.values(CFG.users).find(u=>u.role==="supervisor");
 
 const api={
   async restore(){
@@ -254,54 +276,83 @@ const api={
   },
   async logout(){await sb.auth.signOut();ME=null},
   async loadAll(){
-    const [pr,tk,rt,ms,ex]=await Promise.all([
+    const [pr,tk,as,rt,ms,ex,tm]=await Promise.all([
       sb.from("profiles").select("*"),
       sb.from("tasks").select("*"),
+      sb.from("task_assignments").select("*"),
       sb.from("quality_ratings").select("*"),
       sb.from("task_messages").select("*").order("created_at"),
-      sb.from("task_extensions").select("*").order("created_at")
+      sb.from("task_extensions").select("*").order("created_at"),
+      sb.rpc("task_team")
     ]);
-    const profiles=ck(pr),tasks=ck(tk),ratings=ck(rt),msgs=ck(ms),exts=ck(ex);
+    const profiles=ck(pr),tasks=ck(tk),asg=ck(as),ratings=ck(rt),msgs=ck(ms),exts=ck(ex),team=ck(tm)||[];
     CFG.users={};
     for(const k in uidName)delete uidName[k];
     profiles.forEach(p=>{CFG.users[p.username]={id:p.id,name:p.full_name,role:p.role};uidName[p.id]=p.username});
     const me=profiles.find(p=>p.id===ME.id);
     if(!me)throw new Error("No profile found for this account. Run the seed SQL again.");
     ME.username=me.username;
-    db.tasks=tasks.map(t=>{
-      const rs=ratings.filter(r=>r.task_id===t.id);
-      return{id:t.id,title:t.title,desc:t.description,assignee:uidName[t.assignee_id]||"?",priority:t.priority,amount:t.amount,unit:t.unit,
-        qualityOn:t.quality_on,startAt:Date.parse(t.start_at),deadlineAt:Date.parse(t.deadline_at),status:t.status,
-        submittedAt:t.submitted_at?Date.parse(t.submitted_at):null,submitNote:t.submit_note||"",revisions:t.revisions,
-        extensions:exts.filter(e=>e.task_id===t.id),messages:msgs.filter(m=>m.task_id===t.id).map(m=>({text:m.body,at:Date.parse(m.created_at)})),
-        ratings:rs.length?Object.fromEntries(rs.map(r=>[r.criterion,r.score])):null};
+    const tById={};
+    const all=tasks.map(t=>{const o={id:t.id,title:t.title,desc:t.description,priority:t.priority,amount:t.amount,unit:t.unit,
+      createdBy:uidName[t.created_by]||"?",proposedBy:t.proposed_by?(uidName[t.proposed_by]||"?"):null,proposal:t.proposal,
+      declineReason:t.decline_reason||"",createdAt:Date.parse(t.created_at),items:[]};tById[t.id]=o;return o});
+    asg.forEach(a=>{
+      const t=tById[a.task_id];if(!t)return;
+      const rs=ratings.filter(r=>r.assignment_id===a.id);
+      const others=team.filter(x=>x.task_id===a.task_id&&x.username!==uidName[a.assignee_id]).map(x=>x.full_name);
+      t.items.push({id:a.id,taskId:t.id,title:t.title,desc:t.desc,priority:t.priority,amount:t.amount,unit:t.unit,
+        assignee:uidName[a.assignee_id]||"?",qualityOn:a.quality_on,startAt:Date.parse(a.start_at),deadlineAt:Date.parse(a.deadline_at),
+        status:a.status,submittedAt:a.submitted_at?Date.parse(a.submitted_at):null,submitNote:a.submit_note||"",revisions:a.revisions,
+        extensions:exts.filter(e=>e.assignment_id===a.id),
+        messages:msgs.filter(m=>m.assignment_id===a.id).map(m=>({text:m.body,at:Date.parse(m.created_at)})),
+        ratings:rs.length?Object.fromEntries(rs.map(r=>[r.criterion,r.score])):null,team:others});
     });
+    db.tasks=all.filter(t=>t.proposal==="approved");
+    db.items=db.tasks.flatMap(t=>t.items);
+    db.requests=all.filter(t=>t.proposal!=="approved").sort((a,b)=>b.createdAt-a.createdAt);
     return me.username;
   },
   async createTask(t){
-    ck(await sb.from("tasks").insert({title:t.title,description:t.desc,assignee_id:CFG.users[t.assignee].id,created_by:ME.id,priority:t.priority,
-      amount:t.amount,unit:t.unit,quality_on:t.qualityOn,start_at:new Date(t.startAt).toISOString(),deadline_at:new Date(t.deadlineAt).toISOString(),status:"in_progress"}));
+    const id=newId();
+    ck(await sb.from("tasks").insert({id,title:t.title,description:t.desc,created_by:ME.id,priority:t.priority,amount:t.amount,unit:t.unit}));
+    await api._assign(id,t.assignees,t.qualityOn,t.amount,t.unit);
   },
-  async submit(id,note){ck(await sb.rpc("submit_task",{p_task:id,p_note:note||""}))},
+  async _assign(taskId,usernames,qualityOn,amount,unit){
+    const start=Date.now(),dl=calcDeadline(start,amount,unit);
+    const rows=usernames.map(u=>({task_id:taskId,assignee_id:CFG.users[u].id,quality_on:qualityOn,start_at:iso(start),deadline_at:iso(dl)}));
+    ck(await sb.from("task_assignments").insert(rows));
+  },
+  async propose(t){
+    const sup=supervisorProfile();
+    if(!sup)throw new Error("No supervisor found for your account.");
+    ck(await sb.from("tasks").insert({id:newId(),title:t.title,description:t.desc,created_by:sup.id,proposed_by:ME.id,proposal:"pending",amount:t.amount,unit:t.unit}));
+  },
+  async withdraw(taskId){ck(await sb.from("tasks").delete().eq("id",taskId))},
+  async approve(task,f){
+    ck(await sb.from("tasks").update({priority:f.priority,amount:f.amount,unit:f.unit,proposal:"approved"}).eq("id",task.id));
+    await api._assign(task.id,f.assignees,f.qualityOn,f.amount,f.unit);
+  },
+  async decline(task,reason){ck(await sb.from("tasks").update({proposal:"declined",decline_reason:reason}).eq("id",task.id))},
+  async submit(id,note){ck(await sb.rpc("submit_assignment",{p_assignment:id,p_note:note||""}))},
   async accept(id,res,q,ratings){
     if(q){
-      const rows=Object.entries(ratings).map(([criterion,score])=>({task_id:id,criterion,score}));
-      ck(await sb.from("quality_ratings").upsert(rows,{onConflict:"task_id,criterion"}));
-    }else ck(await sb.from("quality_ratings").delete().eq("task_id",id));
-    ck(await sb.from("tasks").update({status:res,quality_on:q,reviewed_at:new Date().toISOString()}).eq("id",id));
+      const rows=Object.entries(ratings).map(([criterion,score])=>({assignment_id:id,criterion,score}));
+      ck(await sb.from("quality_ratings").upsert(rows,{onConflict:"assignment_id,criterion"}));
+    }else ck(await sb.from("quality_ratings").delete().eq("assignment_id",id));
+    ck(await sb.from("task_assignments").update({status:res,quality_on:q,reviewed_at:iso(Date.now())}).eq("id",id));
   },
-  async reject(t,message,amount,unit){
-    const upd={status:"revision",revisions:t.revisions+1,submitted_at:null,submit_note:""};
-    if(amount>0)upd.deadline_at=new Date(extendedDeadline(t,amount,unit)).toISOString();
-    ck(await sb.from("tasks").update(upd).eq("id",t.id));
-    ck(await sb.from("task_messages").insert({task_id:t.id,body:message}));
-    if(amount>0)ck(await sb.from("task_extensions").insert({task_id:t.id,amount,unit}));
+  async reject(it,message,amount,unit){
+    const upd={status:"revision",revisions:it.revisions+1,submitted_at:null,submit_note:""};
+    if(amount>0)upd.deadline_at=iso(extendedDeadline(it,amount,unit));
+    ck(await sb.from("task_assignments").update(upd).eq("id",it.id));
+    ck(await sb.from("task_messages").insert({assignment_id:it.id,body:message}));
+    if(amount>0)ck(await sb.from("task_extensions").insert({assignment_id:it.id,amount,unit}));
   },
-  async extend(t,amount,unit){
-    ck(await sb.from("tasks").update({deadline_at:new Date(extendedDeadline(t,amount,unit)).toISOString()}).eq("id",t.id));
-    ck(await sb.from("task_extensions").insert({task_id:t.id,amount,unit}));
+  async extend(it,amount,unit){
+    ck(await sb.from("task_assignments").update({deadline_at:iso(extendedDeadline(it,amount,unit))}).eq("id",it.id));
+    ck(await sb.from("task_extensions").insert({assignment_id:it.id,amount,unit}));
   },
-  async setQuality(id,on){ck(await sb.from("tasks").update({quality_on:on}).eq("id",id))}
+  async setQuality(id,on){ck(await sb.from("task_assignments").update({quality_on:on}).eq("id",id))}
 };
 function extendedDeadline(t,amount,unit){
   if(isHourly(t))return t.deadlineAt+amount*UNIT[unit];
@@ -309,19 +360,24 @@ function extendedDeadline(t,amount,unit){
 }
 </script>
 <script>
-let db={tasks:[]};
-let S={user:null,tab:"tasks",sel:null,member:null,drawer:null,err:"",booting:true,banner:""};
+/* ===== State and helpers ===== */
+let db={tasks:[],items:[],requests:[]};
+let S={user:null,tab:"tasks",member:null,drawer:null,err:"",booting:true,banner:""};
 const $app=document.getElementById("app");
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-const byId=id=>db.tasks.find(t=>t.id===id);
+const taskById=id=>db.tasks.find(t=>t.id===id)||db.requests.find(t=>t.id===id);
+const itemById=id=>db.items.find(i=>i.id===id);
+const myItem=taskId=>db.items.find(i=>i.taskId===taskId&&i.assignee===S.user);
 const members=()=>Object.entries(CFG.users).filter(([,u])=>u.role==="member");
 const nm=u=>CFG.users[u]?CFG.users[u].name:u;
+const isSup=()=>S.user&&CFG.users[S.user]&&CFG.users[S.user].role==="supervisor";
 const AVC={odin:"#4B5B7A",tony:"#2F6F6B",thor:"#3A5FB0",loki:"#7A5A8C"};
-const av=u=>`<span class="av" style="--c:${AVC[u]||"#555"}">${esc(nm(u)[0])}</span>`;
+const av=u=>`<span class="av" style="--c:${AVC[u]||"#55627A"}" title="${esc(nm(u))}">${esc(nm(u)[0])}</span>`;
 const EMB=`<svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8"/><path d="M9 22v-5M16 22v-9M23 22v-13" stroke-width="3" stroke-linecap="round"/></svg>`;
 const pips=v=>`<div class="pips" aria-hidden="true">`+[1,2,3,4,5,6].map(i=>`<span class="${v!==null&&v!==undefined&&i<=Math.round(v)?"on":""}"></span>`).join("")+`</div>`;
 let NAV="";
 const prioLabel=p=>p[0].toUpperCase()+p.slice(1)+" · "+CFG.priority[p];
+const timeText=t=>`${t.amount} ${t.unit}`;
 
 function stateOf(t,now){
   const late=isLate(t,now);
@@ -331,39 +387,62 @@ function stateOf(t,now){
   if(t.status==="revision")return{l:late?"Revision requested (late)":"Revision requested",c:late?"late":"rev"};
   return late?{l:"Late",c:"late"}:{l:"In progress",c:""};
 }
-function taskRow(t,showWho){
-  const s=stateOf(t,Date.now());
-  return `<button class="row" data-act="open" data-id="${t.id}"><span class="stripe ${t.priority}"></span>
-  <span><span class="t">${esc(t.title)}</span><span class="meta">${showWho?`<span>${av(t.assignee)}${esc(nm(t.assignee))}</span>`:""}<span>${prioLabel(t.priority)}</span><span>Due ${fmtDue(t)}</span>${t.qualityOn?"<span>Quality scored</span>":""}</span></span>
+function taskState(task,now){
+  if(task.items.length===1)return stateOf(task.items[0],now);
+  const sub=task.items.filter(i=>i.status==="submitted").length;
+  if(sub)return{l:`${sub} awaiting review`,c:"rev"};
+  if(task.items.every(isAccepted))return{l:"Completed",c:"done"};
+  const late=task.items.filter(i=>isLate(i,now)).length;
+  if(late)return{l:`${late} late`,c:"late"};
+  return{l:"In progress",c:""};
+}
+/* One row per person on a task (member views and a member's page) */
+function itemRow(it){
+  const s=stateOf(it,Date.now());
+  return `<button class="row" data-act="open" data-id="${it.taskId}"><span class="stripe ${it.priority}"></span>
+  <span><span class="t">${esc(it.title)}</span><span class="meta"><span>${prioLabel(it.priority)}</span><span>Due ${fmtDue(it)}</span>${it.team.length?`<span>With ${esc(it.team.join(", "))}</span>`:""}${it.qualityOn?"<span>Quality scored</span>":""}</span></span>
   <span class="pill ${s.c}">${s.l}</span></button>`;
+}
+/* One row per task (supervisor) */
+function taskRow(t){
+  const s=taskState(t,Date.now()),due=t.items.length?Math.min(...t.items.map(i=>i.deadlineAt)):0;
+  return `<button class="row" data-act="open" data-id="${t.id}"><span class="stripe ${t.priority}"></span>
+  <span><span class="t">${esc(t.title)}</span><span class="meta"><span class="avs">${t.items.map(i=>av(i.assignee)).join("")}${esc(t.items.map(i=>nm(i.assignee)).join(", "))}</span><span>${prioLabel(t.priority)}</span>${due?`<span>Due ${fmtDue({unit:t.items[0].unit,deadlineAt:due})}</span>`:""}</span></span>
+  <span class="pill ${s.c}">${s.l}</span></button>`;
+}
+function requestRow(t,showWho){
+  const st=t.proposal==="declined"?{l:"Declined",c:"late"}:{l:"Awaiting approval",c:"rev"};
+  return `<button class="row" data-act="openreq" data-id="${t.id}"><span class="stripe"></span>
+  <span><span class="t">${esc(t.title)}</span><span class="meta">${showWho?`<span>${av(t.proposedBy)}${esc(nm(t.proposedBy))}</span>`:""}<span>Suggested time ${timeText(t)}</span></span></span>
+  <span class="pill ${st.c}">${st.l}</span></button>`;
 }
 function summaryTiles(sc){
   return `<div class="sum">
-  <div class="tile"><div class="k">Completion rate</div><div class="v">${sc.rate===null?"n/a":Math.round(sc.rate)+"%"}</div>${pips(sc.rateScore)}<div class="s">Score ${sc.rateScore===null?"n/a":sc.rateScore+" of 6"}</div></div>
-  <div class="tile"><div class="k">Timeliness</div><div class="v">${f1(sc.timeliness)}</div>${pips(sc.timeliness)}<div class="s">Average of 6, priority-weighted</div></div>
-  <div class="tile"><div class="k">Quality</div><div class="v">${f1(sc.quality)}</div>${pips(sc.quality)}<div class="s">Average of 6, scored tasks only</div></div></div>`;
+  <div class="tile"><div class="k">Overall score</div><div class="v">${f1(sc.overall)}</div>${pips(sc.overall)}<div class="s">Average of task score and completion score</div></div>
+  <div class="tile"><div class="k">Task score</div><div class="v">${f1(sc.taskAvg)}</div>${pips(sc.taskAvg)}<div class="s">Timeliness ${f1(sc.timeliness)} · Quality ${f1(sc.quality)}</div></div>
+  <div class="tile"><div class="k">Completion</div><div class="v">${sc.rate===null?"n/a":Math.round(sc.rate)+"%"}</div>${pips(sc.rateScore)}<div class="s">Completion score ${sc.rateScore===null?"n/a":sc.rateScore+" of 6"}</div></div></div>`;
 }
-function scoreTable(tasks){
+function scoreTable(items){
   const now=Date.now();
-  const rows=tasks.filter(t=>isAccepted(t)||timeliness(t,now)===0).sort((a,b)=>b.deadlineAt-a.deadlineAt);
+  const rows=items.filter(t=>isAccepted(t)||timeliness(t,now)===0).sort((a,b)=>b.deadlineAt-a.deadlineAt);
   if(!rows.length)return `<div class="empty">No scored tasks yet. Scores appear here once the supervisor accepts a task.</div>`;
-  return `<div class="tblwrap"><table><thead><tr><th>Task</th><th>Priority</th><th>Result</th><th>Finished</th><th>Timeliness</th><th>Quality</th></tr></thead><tbody>`+
+  return `<div class="tblwrap"><table><thead><tr><th>Task</th><th>Priority</th><th>Result</th><th>Finished</th><th>Timeliness</th><th>Quality</th><th>Task score</th></tr></thead><tbody>`+
   rows.map(t=>{const acc=isAccepted(t);
     return `<tr><td>${esc(t.title)}</td><td>${prioLabel(t.priority)}</td><td>${acc?(t.status==="completed"?"Full credit":"Half credit"):"Open, overrun"}</td>
-    <td>${acc?fmtD(t.submittedAt):"Not finished"}</td><td>${timeliness(t,now)}${acc?"":" (auto)"}</td><td>${acc?f1(qualityAvg(t)):"n/a"}</td></tr>`}).join("")+`</tbody></table></div>
-  <p class="hint">Completion rate counts accepted tasks and overdue open tasks, weighted by priority (full = 1, partial = 0.5). Timeliness and quality are priority-weighted averages. Late work is penalised only in timeliness.</p>`;
+    <td>${acc?fmtD(t.submittedAt):"Not finished"}</td><td>${timeliness(t,now)}${acc?"":" (auto)"}</td><td>${acc&&t.qualityOn?f1(qualityAvg(t)):"n/a"}</td><td><b>${f1(taskScore(t,now))}</b></td></tr>`}).join("")+`</tbody></table></div>
+  <p class="hint">Task score = average of timeliness and quality (timeliness alone when quality is not scored). Overall = average of the priority-weighted task score and the completion score. Completion counts accepted and overdue tasks (full = 1, partial = 0.5). Late work is penalised only in timeliness.</p>`;
 }
 
 /* ===== Shell ===== */
-const TITLES={tasks:"Tasks",members:"Members",current:"Current tasks",late:"Late tasks",completed:"Completed tasks",score:"My scores"};
+const TITLES={tasks:"Tasks",requests:"Requests",members:"Members",current:"Current tasks",late:"Late tasks",completed:"Completed tasks",myreq:"My requests",score:"My scores"};
 function render(){
   if(S.booting){$app.innerHTML=`<div class="login"><div class="login-card">${EMB}<h1>Performance Tracker</h1><p class="hint">Loading...</p></div></div>`;return}
   if(!S.user){$app.innerHTML=loginView();return}
-  const u=CFG.users[S.user],sup=u.role==="supervisor";
+  const u=CFG.users[S.user],sup=isSup();
   NAV="";
   const body=sup?supView():memView();
-  let key=sup?(S.tab==="members"?"members":"tasks"):(["current","late","completed","score"].includes(S.tab)?S.tab:"current");
-  let title=TITLES[key];
+  const key=S.tab;
+  let title=TITLES[key]||"Tasks";
   if(sup&&key==="members"&&S.member)title=nm(S.member);
   const bn=S.banner?`<div class="msg bad">${esc(S.banner)}</div>`:"";
   $app.innerHTML=`<div class="shell"><aside class="side"><div class="brandrow">${EMB}<span>Performance Tracker</span></div><nav class="nav" role="tablist">${NAV}</nav>
@@ -379,88 +458,145 @@ function loginView(){
 </script>
 <script>
 /* ===== Supervisor views ===== */
-function tabsHtml(list,cur){NAV=list.map(([k,l,n])=>`<button class="nav-item" role="tab" aria-selected="${k===cur}" data-act="tab" data-k="${k}"><span>${l}</span>${n===undefined?"":`<span class="n">${n}</span>`}</button>`).join("");return ""}
+function tabsHtml(list,cur){NAV=list.map(([k,l,n])=>`<button class="nav-item" role="tab" aria-selected="${k===cur}" data-act="tab" data-k="${k}"><span>${l}</span>${n===undefined||n===0&&k!=="tasks"?"":`<span class="n">${n}</span>`}</button>`).join("");return ""}
+const pendingReqs=()=>db.requests.filter(r=>r.proposal==="pending");
 function supView(){
   const now=Date.now();
-  const tabs=tabsHtml([["tasks","Tasks",db.tasks.length],["members","Members",members().length]],S.tab==="members"?"members":"tasks");
-  if(S.tab==="members"){
+  const k=["tasks","requests","members"].includes(S.tab)?S.tab:"tasks";
+  const tabs=tabsHtml([["tasks","Tasks",db.tasks.length],["requests","Requests",pendingReqs().length],["members","Members",members().length]],k);
+  if(k==="members"){
     if(S.member){
-      const ts=db.tasks.filter(t=>t.assignee===S.member).sort((a,b)=>a.deadlineAt-b.deadlineAt);
-      return tabs+`<button class="back" data-act="backm">Back to members</button>`+summaryTiles(memberScores(ts,now))+
-        `<h2 class="sec">Tasks</h2><div class="list">${ts.length?ts.map(t=>taskRow(t,false)).join(""):'<div class="empty">No tasks assigned.</div>'}</div><h2 class="sec">Scores</h2>${scoreTable(ts)}`;
+      const its=db.items.filter(t=>t.assignee===S.member).sort((a,b)=>a.deadlineAt-b.deadlineAt);
+      return tabs+`<button class="back" data-act="backm">Back to members</button>`+summaryTiles(memberScores(its,now))+
+        `<h2 class="sec">Tasks</h2><div class="list">${its.length?its.map(itemRow).join(""):'<div class="empty">No tasks assigned.</div>'}</div><h2 class="sec">Scores</h2>${scoreTable(its)}`;
     }
-    return tabs+`<div class="cards">`+members().map(([k,u])=>{
-      const ts=db.tasks.filter(t=>t.assignee===k);
-      const prog=ts.filter(t=>!isAccepted(t)&&!isLate(t,now)).length,late=ts.filter(t=>isLate(t,now)).length,done=ts.filter(isAccepted).length;
-      return `<button class="card" data-act="member" data-k="${k}"><div class="who-line">${av(k)}<h3>${esc(u.name)}</h3></div><div class="counts"><span><b>${prog}</b>In progress</span><span><b>${late}</b>Late</span><span><b>${done}</b>Completed</span></div></button>`}).join("")+`</div>`;
+    return tabs+`<div class="cards">`+members().map(([m,u])=>{
+      const its=db.items.filter(t=>t.assignee===m);
+      const prog=its.filter(t=>!isAccepted(t)&&!isLate(t,now)).length,late=its.filter(t=>isLate(t,now)).length,done=its.filter(isAccepted).length;
+      return `<button class="card" data-act="member" data-k="${m}"><div class="who-line">${av(m)}<h3>${esc(u.name)}</h3></div><div class="counts"><span><b>${prog}</b>In progress</span><span><b>${late}</b>Late</span><span><b>${done}</b>Completed</span></div></button>`}).join("")+`</div>`;
   }
-  const ts=[...db.tasks].sort((a,b)=>a.deadlineAt-b.deadlineAt);
-  return tabs+`<div class="bar"><button class="btn primary" data-act="new">New task</button></div><div class="list">${ts.length?ts.map(t=>taskRow(t,true)).join(""):'<div class="empty">No tasks yet. Create the first task and assign it to a member.</div>'}</div>`;
+  if(k==="requests"){
+    const pend=pendingReqs(),dec=db.requests.filter(r=>r.proposal==="declined");
+    return tabs+`<h2 class="sec">Awaiting your decision</h2><div class="list">${pend.length?pend.map(r=>requestRow(r,true)).join(""):'<div class="empty">No pending requests. Tasks that members suggest will appear here.</div>'}</div>`+
+      (dec.length?`<h2 class="sec">Declined</h2><div class="list">${dec.map(r=>requestRow(r,true)).join("")}</div>`:"");
+  }
+  const ts=[...db.tasks].sort((a,b)=>Math.min(...a.items.map(i=>i.deadlineAt),Infinity)-Math.min(...b.items.map(i=>i.deadlineAt),Infinity));
+  return tabs+`<div class="bar"><button class="btn primary" data-act="new">New task</button></div><div class="list">${ts.length?ts.map(taskRow).join(""):'<div class="empty">No tasks yet. Create the first task and assign it to one or more members.</div>'}</div>`;
 }
 /* ===== Member views ===== */
 function memView(){
-  const now=Date.now(),mine=db.tasks.filter(t=>t.assignee===S.user);
+  const now=Date.now(),mine=db.items.filter(t=>t.assignee===S.user);
   const cur=mine.filter(t=>!isAccepted(t)&&!isLate(t,now)),late=mine.filter(t=>isLate(t,now)),done=mine.filter(isAccepted);
-  const k=["current","late","completed","score"].includes(S.tab)?S.tab:"current";
-  const tabs=tabsHtml([["current","Current",cur.length],["late","Late",late.length],["completed","Completed",done.length],["score","My scores"]],k);
-  const list=(a,msg)=>`<div class="list">${a.length?a.sort((x,y)=>x.deadlineAt-y.deadlineAt).map(t=>taskRow(t,false)).join(""):`<div class="empty">${msg}</div>`}</div>`;
-  if(k==="current")return tabs+list(cur,"No tasks in progress.");
+  const k=["current","late","completed","myreq","score"].includes(S.tab)?S.tab:"current";
+  const tabs=tabsHtml([["current","Current",cur.length],["late","Late",late.length],["completed","Completed",done.length],["myreq","My requests",pendingReqs().length],["score","My scores"]],k);
+  const bar=`<div class="bar"><button class="btn primary" data-act="request">Request a task</button></div>`;
+  const list=(a,msg)=>`<div class="list">${a.length?a.sort((x,y)=>x.deadlineAt-y.deadlineAt).map(itemRow).join(""):`<div class="empty">${msg}</div>`}</div>`;
+  if(k==="current")return tabs+bar+list(cur,"No tasks in progress. Use Request a task to suggest work to your supervisor.");
   if(k==="late")return tabs+list(late,"No late tasks.");
   if(k==="completed")return tabs+list(done,"Completed tasks will appear here after your supervisor accepts them.");
+  if(k==="myreq")return tabs+bar+`<div class="list">${db.requests.length?db.requests.map(r=>requestRow(r,false)).join(""):'<div class="empty">You have not requested any tasks. Requests go to your supervisor, who assigns them to you once approved.</div>'}</div>`;
   return tabs+summaryTiles(memberScores(mine,now))+scoreTable(mine);
 }
 /* ===== Drawer ===== */
-function likertHtml(t){
-  return CFG.criteria.map(([k,l])=>`<div class="likert"><div class="lab">${l}</div><div class="opts">`+[1,2,3,4,5,6].map(n=>`<label title="${CFG.likert[n-1]}"><input type="radio" name="r_${k}" value="${n}"><span>${n}</span></label>`).join("")+`</div></div>`).join("")+`<div class="hint">1 = very poor, 6 = excellent</div>`;
+function likertHtml(id){
+  return CFG.criteria.map(([k,l])=>`<div class="likert"><div class="lab">${l}</div><div class="opts">`+[1,2,3,4,5,6].map(n=>`<label title="${CFG.likert[n-1]}"><input type="radio" name="r_${k}_${id}" value="${n}"><span>${n}</span></label>`).join("")+`</div></div>`).join("")+`<div class="hint">1 = very poor, 6 = excellent</div>`;
 }
 function extOptions(t){return (isHourly(t)?["hours","days"]:["days","weeks","months"]).map(u=>`<option>${u}</option>`).join("")}
+const unitOpts=sel=>["hours","days","weeks","months"].map(u=>`<option${u===sel?" selected":""}>${u}</option>`).join("");
+const head=(title,pill)=>`<div style="display:flex;justify-content:space-between;align-items:start;gap:10px"><div><h2>${esc(title)}</h2>${pill||""}</div><button class="btn sm" data-act="close">Close</button></div>`;
+function assigneeBoxes(checked){
+  return `<fieldset class="pick"><legend>Assign to (one or more)</legend>${members().map(([k,u])=>`<label class="sw"><input type="checkbox" name="as" value="${k}"${checked.includes(k)?" checked":""}> ${esc(u.name)}</label>`).join("")}</fieldset>`;
+}
 function drawerView(){
   const dr=S.drawer;
   let inner="";
   if(dr.type==="new")inner=newTaskForm();
-  else{const t=byId(dr.id);if(!t){S.drawer=null;return ""}inner=taskDetail(t)}
+  else if(dr.type==="request")inner=requestForm();
+  else if(dr.type==="proposal"){const t=db.requests.find(r=>r.id===dr.id);if(!t){S.drawer=null;return ""}inner=proposalDetail(t)}
+  else{const t=db.tasks.find(x=>x.id===dr.id);if(!t){S.drawer=null;return ""}inner=taskDetail(t)}
   return `<div class="scrim" data-act="scrim"><aside class="drawer" role="dialog" aria-modal="true">${inner}</aside></div>`;
 }
 function newTaskForm(){
-  return `<div style="display:flex;justify-content:space-between;align-items:center"><h2>New task</h2><button class="btn sm" data-act="close">Close</button></div>
-  <form id="newForm" style="display:grid;gap:12px">
+  return head("New task")+`<form id="newForm" style="display:grid;gap:12px">
   <label for="nt">Title<input id="nt" type="text" required></label>
   <label for="nd">Description<textarea id="nd"></textarea></label>
-  <div class="two"><label for="na">Assign to<select id="na">${members().map(([k,u])=>`<option value="${k}">${u.name}</option>`).join("")}</select></label>
-  <label for="np">Priority<select id="np">${Object.keys(CFG.priority).map(p=>`<option value="${p}"${p==="medium"?" selected":""}>${prioLabel(p)}</option>`).join("")}</select></label></div>
-  <div class="two"><label for="nn">Time allowed<input id="nn" type="number" min="1" step="1" value="5" required></label>
-  <label for="nu">Unit<select id="nu"><option>hours</option><option selected>days</option><option>weeks</option><option>months</option></select></label></div>
+  ${assigneeBoxes([])}
+  <div class="two"><label for="np">Priority<select id="np">${Object.keys(CFG.priority).map(p=>`<option value="${p}"${p==="medium"?" selected":""}>${prioLabel(p)}</option>`).join("")}</select></label>
+  <label for="nn">Time allowed<input id="nn" type="number" min="1" step="1" value="5" required></label></div>
+  <label for="nu">Unit<select id="nu">${unitOpts("days")}</select></label>
   <label class="sw" for="nq"><input id="nq" type="checkbox"> Score quality on this task</label>
+  <p class="hint" style="margin:0">Each person is scored separately on their own work.</p>
   <div class="err" id="nerr"></div><button class="btn primary" type="submit">Assign task</button></form>`;
 }
-function taskDetail(t){
-  const now=Date.now(),sup=CFG.users[S.user].role==="supervisor",s=stateOf(t,now);
-  let h=`<div style="display:flex;justify-content:space-between;align-items:start;gap:10px"><div><h2>${esc(t.title)}</h2><span class="pill ${s.c}">${s.l}</span></div><button class="btn sm" data-act="close">Close</button></div>
-  <p style="margin:0">${esc(t.desc)||'<span class="hint">No description.</span>'}</p>
-  <dl class="kv"><dt>Assigned to</dt><dd>${esc(nm(t.assignee))}</dd><dt>Priority</dt><dd>${prioLabel(t.priority)} (weight)</dd><dt>Assigned on</dt><dd>${fmtDT(t.startAt)}</dd><dt>Time allowed</dt><dd>${t.amount} ${t.unit}${t.extensions.length?` (extended ${t.extensions.length}×)`:""}</dd><dt>Deadline</dt><dd>${fmtDue(t)}</dd><dt>Quality scored</dt><dd>${t.qualityOn?"Yes":"No"}</dd><dt>Revisions</dt><dd>${t.revisions}</dd>${t.submittedAt?`<dt>Submitted</dt><dd>${fmtDT(t.submittedAt)}</dd>`:""}</dl>`;
-  t.messages.forEach(m=>h+=`<div class="msg"><b>Supervisor:</b> ${esc(m.text)}</div>`);
-  if(t.submitNote)h+=`<div class="msg me"><b>${esc(nm(t.assignee))}:</b> ${esc(t.submitNote)}</div>`;
-  if(isAccepted(t)){
-    h+=`<div class="box"><h3>Scores</h3><dl class="kv"><dt>Result</dt><dd>${t.status==="completed"?"Fully completed (full credit)":"Partially done (half credit)"}</dd><dt>Timeliness</dt><dd>${timeliness(t,now)} of 6</dd><dt>Quality</dt><dd>${t.qualityOn?f1(qualityAvg(t))+" of 6":"Not scored"}</dd></dl>`;
-    if(t.qualityOn&&t.ratings)h+=`<dl class="kv">`+CFG.criteria.map(([k,l])=>`<dt>${l}</dt><dd>${t.ratings[k]} · ${CFG.likert[t.ratings[k]-1]}</dd>`).join("")+`</dl>`;
-    return h+`</div>`;
+function requestForm(){
+  return head("Request a task")+`<form id="reqForm" style="display:grid;gap:12px">
+  <p class="hint" style="margin:0">Describe the work you want to take on. Your supervisor decides the priority and whether to approve it. Approved tasks are assigned to you.</p>
+  <label for="rt">Title<input id="rt" type="text" required></label>
+  <label for="rd">Description<textarea id="rd"></textarea></label>
+  <div class="two"><label for="rn">Time needed<input id="rn" type="number" min="1" step="1" value="5" required></label>
+  <label for="ru2">Unit<select id="ru2">${unitOpts("days")}</select></label></div>
+  <div class="err" id="rqerr"></div><button class="btn primary" type="submit">Send to supervisor</button></form>`;
+}
+function proposalDetail(t){
+  const sup=isSup(),declined=t.proposal==="declined";
+  const pill=declined?'<span class="pill late">Declined</span>':'<span class="pill rev">Awaiting approval</span>';
+  let h=head(t.title,pill)+`<p style="margin:0">${esc(t.desc)||'<span class="hint">No description.</span>'}</p>
+  <dl class="kv"><dt>Requested by</dt><dd>${esc(nm(t.proposedBy))}</dd><dt>Suggested time</dt><dd>${timeText(t)}</dd></dl>`;
+  if(declined)h+=`<div class="msg"><b>Supervisor:</b> ${esc(t.declineReason)||"No reason given."}</div>`;
+  if(sup&&!declined){
+    h+=`<form id="apprForm" data-id="${t.id}" style="display:grid;gap:12px" class="box"><h3>Approve and assign</h3>
+    <div class="two"><label for="ap">Priority<select id="ap">${Object.keys(CFG.priority).map(p=>`<option value="${p}"${p==="medium"?" selected":""}>${prioLabel(p)}</option>`).join("")}</select></label>
+    <label for="an">Time allowed<input id="an" type="number" min="1" step="1" value="${t.amount}" required></label></div>
+    <label for="au">Unit<select id="au">${unitOpts(t.unit)}</select></label>
+    ${assigneeBoxes([t.proposedBy])}
+    <label class="sw" for="aq"><input id="aq" type="checkbox"> Score quality on this task</label>
+    <div class="err" id="aerr"></div><button class="btn primary" type="submit">Approve and assign</button></form>
+    <div class="box"><h3>Decline</h3><label for="dr">Reason for the member<textarea id="dr"></textarea></label><div class="err" id="derr"></div><button class="btn danger" data-act="decline" data-id="${t.id}">Decline request</button></div>`;
+  }else if(!sup&&!declined){
+    h+=`<div class="box"><h3>Waiting for your supervisor</h3><p class="hint" style="margin:0">You will see this task under Current once it is approved.</p></div><button class="btn danger" data-act="withdraw" data-id="${t.id}">Withdraw request</button>`;
+  }else if(!sup&&declined){
+    h+=`<button class="btn danger" data-act="withdraw" data-id="${t.id}">Remove from my list</button>`;
+  }
+  return h;
+}
+function itemSection(t,it,sup,showName){
+  const now=Date.now(),s=stateOf(it,now),id=it.id;
+  let h=`<section class="box"${showName?"":' style="border:0;padding:0;background:none"'}>`;
+  if(showName)h+=`<div style="display:flex;align-items:center;gap:8px;justify-content:space-between"><div class="who-line">${av(it.assignee)}<h3 style="margin:0">${esc(nm(it.assignee))}</h3></div><span class="pill ${s.c}">${s.l}</span></div>`;
+  h+=`<dl class="kv"><dt>Assigned on</dt><dd>${fmtDT(it.startAt)}</dd><dt>Deadline</dt><dd>${fmtDue(it)}${it.extensions.length?` (extended ${it.extensions.length}×)`:""}</dd><dt>Quality scored</dt><dd>${it.qualityOn?"Yes":"No"}</dd><dt>Revisions</dt><dd>${it.revisions}</dd>${it.submittedAt?`<dt>Submitted</dt><dd>${fmtDT(it.submittedAt)}</dd>`:""}</dl>`;
+  it.messages.forEach(m=>h+=`<div class="msg"><b>Supervisor:</b> ${esc(m.text)}</div>`);
+  if(it.submitNote)h+=`<div class="msg me"><b>${esc(nm(it.assignee))}:</b> ${esc(it.submitNote)}</div>`;
+  if(isAccepted(it)){
+    h+=`<div class="box"><h3>Scores</h3><dl class="kv"><dt>Result</dt><dd>${it.status==="completed"?"Fully completed (full credit)":"Partially done (half credit)"}</dd><dt>Timeliness</dt><dd>${timeliness(it,now)} of 6</dd><dt>Quality</dt><dd>${it.qualityOn&&it.ratings?f1(qualityAvg(it))+" of 6":"Not scored"}</dd><dt>Task score</dt><dd><b>${f1(taskScore(it,now))} of 6</b></dd></dl>`;
+    if(it.qualityOn&&it.ratings)h+=`<dl class="kv">`+CFG.criteria.map(([k,l])=>`<dt>${l}</dt><dd>${it.ratings[k]} · ${CFG.likert[it.ratings[k]-1]}</dd>`).join("")+`</dl>`;
+    return h+`</div></section>`;
   }
   if(sup){
-    if(t.status==="submitted")h+=`<div class="box"><h3>Review submission</h3>
-      <label class="sw"><input type="radio" name="res" value="completed" checked> Accept as fully completed</label>
-      <label class="sw"><input type="radio" name="res" value="partial"> Accept as partially done (half credit)</label>
-      <label class="sw" for="qt"><input id="qt" type="checkbox" ${t.qualityOn?"checked":""}> Score quality on this task</label>
-      <div id="qbox" style="display:${t.qualityOn?"grid":"none"};gap:10px">${likertHtml(t)}</div>
-      <div class="err" id="rerr"></div><button class="btn primary" data-act="accept" data-id="${t.id}">Accept task</button></div>
-      <div class="box"><h3>Send back for revision</h3><label for="rm">Message to ${esc(nm(t.assignee))}<textarea id="rm"></textarea></label>
-      <div class="two"><label for="ra">Extend deadline by (optional)<input id="ra" type="number" min="0" step="1" value="0"></label><label for="ru">Unit<select id="ru">${extOptions(t)}</select></label></div>
-      <button class="btn danger" data-act="reject" data-id="${t.id}">Reject and request revision</button></div>`;
-    else h+=`<div class="box"><h3>Task settings</h3><label class="sw" for="qt2"><input id="qt2" type="checkbox" data-act="qtoggle" data-id="${t.id}" ${t.qualityOn?"checked":""}> Score quality on this task</label>
-      <div class="two"><label for="ea">Extend deadline by<input id="ea" type="number" min="1" step="1" value="1"></label><label for="eu">Unit<select id="eu">${extOptions(t)}</select></label></div>
-      <button class="btn" data-act="extend" data-id="${t.id}">Extend deadline</button></div>`;
-  }else if(t.status==="in_progress"||t.status==="revision"){
-    h+=`<div class="box"><h3>${t.status==="revision"?"Submit again":"Submit for review"}</h3><label for="sn">Note to supervisor (optional)<textarea id="sn"></textarea></label><button class="btn primary" data-act="submit" data-id="${t.id}">Submit for review</button></div>`;
+    if(it.status==="submitted")h+=`<div class="box"><h3>Review submission</h3>
+      <label class="sw"><input type="radio" name="res_${id}" value="completed" checked> Accept as fully completed</label>
+      <label class="sw"><input type="radio" name="res_${id}" value="partial"> Accept as partially done (half credit)</label>
+      <label class="sw" for="qt_${id}"><input id="qt_${id}" data-qt="${id}" type="checkbox" ${it.qualityOn?"checked":""}> Score quality on this task</label>
+      <div id="qbox_${id}" style="display:${it.qualityOn?"grid":"none"};gap:10px">${likertHtml(id)}</div>
+      <div class="err" id="rerr_${id}"></div><button class="btn primary" data-act="accept" data-id="${id}">Accept for ${esc(nm(it.assignee))}</button></div>
+      <div class="box"><h3>Send back for revision</h3><label for="rm_${id}">Message to ${esc(nm(it.assignee))}<textarea id="rm_${id}"></textarea></label>
+      <div class="two"><label for="ra_${id}">Extend deadline by (optional)<input id="ra_${id}" type="number" min="0" step="1" value="0"></label><label for="ru_${id}">Unit<select id="ru_${id}">${extOptions(it)}</select></label></div>
+      <div class="err" id="xerr_${id}"></div><button class="btn danger" data-act="reject" data-id="${id}">Reject and request revision</button></div>`;
+    else h+=`<div class="box"><h3>Settings for ${esc(nm(it.assignee))}</h3><label class="sw" for="qs_${id}"><input id="qs_${id}" type="checkbox" data-act="qtoggle" data-id="${id}" ${it.qualityOn?"checked":""}> Score quality on this task</label>
+      <div class="two"><label for="ea_${id}">Extend deadline by<input id="ea_${id}" type="number" min="1" step="1" value="1"></label><label for="eu_${id}">Unit<select id="eu_${id}">${extOptions(it)}</select></label></div>
+      <button class="btn" data-act="extend" data-id="${id}">Extend deadline</button></div>`;
+  }else if(it.status==="in_progress"||it.status==="revision"){
+    h+=`<div class="box"><h3>${it.status==="revision"?"Submit again":"Submit for review"}</h3><label for="sn_${id}">Note to supervisor (optional)<textarea id="sn_${id}"></textarea></label><button class="btn primary" data-act="submit" data-id="${id}">Submit for review</button></div>`;
   }else h+=`<div class="box"><h3>Waiting for review</h3><p class="hint" style="margin:0">Your supervisor will accept the task or send it back with a message.</p></div>`;
+  return h+`</section>`;
+}
+function taskDetail(t){
+  const sup=isSup(),now=Date.now();
+  const its=sup?t.items:t.items.filter(i=>i.assignee===S.user);
+  const s=sup?taskState(t,now):(its[0]?stateOf(its[0],now):{l:"",c:""});
+  const team=sup?"":(its[0]&&its[0].team.length?`<dt>Shared with</dt><dd>${esc(its[0].team.join(", "))}</dd>`:"");
+  let h=head(t.title,`<span class="pill ${s.c}">${s.l}</span>`)+`<p style="margin:0">${esc(t.desc)||'<span class="hint">No description.</span>'}</p>
+  <dl class="kv">${sup?`<dt>Assigned to</dt><dd>${esc(t.items.map(i=>nm(i.assignee)).join(", "))}</dd>`:""}${team}<dt>Priority</dt><dd>${prioLabel(t.priority)} (weight)</dd><dt>Time allowed</dt><dd>${timeText(t)}</dd>${t.proposedBy?`<dt>Requested by</dt><dd>${esc(nm(t.proposedBy))}</dd>`:""}</dl>`;
+  its.forEach(it=>h+=itemSection(t,it,sup,sup&&its.length>1||sup));
   return h;
 }
 </script>
@@ -475,27 +611,44 @@ async function run(fn,after){
 }
 function pow(txt){const d=document.createElement("div");d.className="toast";d.textContent=txt;document.body.appendChild(d);setTimeout(()=>d.remove(),2500)}
 function setErr(id,msg){const e=document.getElementById(id);if(e)e.textContent=msg}
-function doAccept(t){
-  const res=(document.querySelector('input[name="res"]:checked')||{}).value||"completed";
-  const q=document.getElementById("qt").checked;
+const checkedUsers=()=>[...document.querySelectorAll('input[name="as"]:checked')].map(x=>x.value);
+function doAccept(id){
+  const res=(document.querySelector(`input[name="res_${id}"]:checked`)||{}).value||"completed";
+  const q=document.getElementById("qt_"+id).checked;
   let ratings=null;
   if(q){
     ratings={};
-    for(const[k]of CFG.criteria){const r=document.querySelector(`input[name="r_${k}"]:checked`);if(!r)return setErr("rerr","Rate all five quality criteria, or turn quality scoring off.");ratings[k]=+r.value}
+    for(const[k]of CFG.criteria){const r=document.querySelector(`input[name="r_${k}_${id}"]:checked`);if(!r)return setErr("rerr_"+id,"Rate all five quality criteria, or turn quality scoring off.");ratings[k]=+r.value}
   }
-  run(()=>api.accept(t.id,res,q,ratings),()=>pow(res==="completed"?"Task accepted":"Accepted as partially done"));
+  run(()=>api.accept(id,res,q,ratings),()=>pow(res==="completed"?"Task accepted":"Accepted as partially done"));
 }
-function doReject(t){
-  const m=val("rm").trim();
-  if(!m)return setErr("rerr","Write a short message so the member knows what to fix.");
-  run(()=>api.reject(t,m,Math.round(+val("ra"))||0,val("ru")),()=>pow("Sent back for revision"));
+function doReject(id){
+  const it=itemById(id),m=val("rm_"+id).trim();
+  if(!m)return setErr("xerr_"+id,"Write a short message so the member knows what to fix.");
+  run(()=>api.reject(it,m,Math.round(+val("ra_"+id))||0,val("ru_"+id)),()=>pow("Sent back for revision"));
 }
-function doSubmit(t){run(()=>api.submit(t.id,val("sn").trim()),()=>pow("Submitted for review"))}
+function doSubmit(id){run(()=>api.submit(id,val("sn_"+id).trim()),()=>pow("Submitted for review"))}
 function doCreate(){
-  const title=val("nt").trim(),n=Math.round(+val("nn"));
+  const title=val("nt").trim(),n=Math.round(+val("nn")),who=checkedUsers();
   if(!title||!(n>=1))return setErr("nerr","Enter a title and a time allowed of at least 1.");
-  const unit=val("nu"),start=Date.now();
-  run(()=>api.createTask({title,desc:val("nd").trim(),assignee:val("na"),priority:val("np"),amount:n,unit,qualityOn:document.getElementById("nq").checked,startAt:start,deadlineAt:calcDeadline(start,n,unit)}),()=>{S.tab="tasks"});
+  if(!who.length)return setErr("nerr","Choose at least one person to assign the task to.");
+  run(()=>api.createTask({title,desc:val("nd").trim(),assignees:who,priority:val("np"),amount:n,unit:val("nu"),qualityOn:document.getElementById("nq").checked}),()=>{S.tab="tasks";pow("Task assigned")});
+}
+function doPropose(){
+  const title=val("rt").trim(),n=Math.round(+val("rn"));
+  if(!title||!(n>=1))return setErr("rqerr","Enter a title and the time needed (at least 1).");
+  run(()=>api.propose({title,desc:val("rd").trim(),amount:n,unit:val("ru2")}),()=>{S.tab="myreq";pow("Sent to your supervisor");render()});
+}
+function doApprove(id){
+  const t=db.requests.find(r=>r.id===id),n=Math.round(+val("an")),who=checkedUsers();
+  if(!(n>=1))return setErr("aerr","Enter a time allowed of at least 1.");
+  if(!who.length)return setErr("aerr","Choose at least one person to assign the task to.");
+  run(()=>api.approve(t,{priority:val("ap"),amount:n,unit:val("au"),qualityOn:document.getElementById("aq").checked,assignees:who}),()=>{S.tab="tasks";pow("Approved and assigned");render()});
+}
+function doDecline(id){
+  const t=db.requests.find(r=>r.id===id),r=val("dr").trim();
+  if(!r)return setErr("derr","Write a short reason so the member understands.");
+  run(()=>api.decline(t,r),()=>pow("Request declined"));
 }
 function enter(username){
   S.user=username;S.err="";S.tab=CFG.users[username].role==="supervisor"?"tasks":"current";S.member=null;S.drawer=null;
@@ -505,34 +658,42 @@ const reload=()=>api.loadAll().then(render).catch(()=>{});
 $app.addEventListener("click",e=>{
   const el=e.target.closest("[data-act]");if(!el)return;
   const a=el.dataset.act,id=el.dataset.id;
+  if(el.tagName==="INPUT")return;
   if(a==="scrim"){if(e.target!==el)return;S.drawer=null;return render()}
-  if(a==="logout"){api.logout().finally(()=>{S.user=null;S.drawer=null;S.member=null;db.tasks=[];render()});return}
+  if(a==="logout"){api.logout().finally(()=>{S.user=null;S.drawer=null;S.member=null;db.tasks=[];db.items=[];db.requests=[];render()});return}
   if(a==="refresh"){S.drawer=null;return reload()}
   if(a==="tab"){S.tab=el.dataset.k;S.member=null;return render()}
   if(a==="open"){S.drawer={type:"task",id};return render()}
+  if(a==="openreq"){S.drawer={type:"proposal",id};return render()}
   if(a==="close"){S.drawer=null;return render()}
   if(a==="new"){S.drawer={type:"new"};return render()}
+  if(a==="request"){S.drawer={type:"request"};return render()}
   if(a==="member"){S.member=el.dataset.k;return render()}
   if(a==="backm"){S.member=null;return render()}
-  if(a==="accept")return doAccept(byId(id));
-  if(a==="reject")return doReject(byId(id));
-  if(a==="submit")return doSubmit(byId(id));
-  if(a==="extend"){const t=byId(id),n=Math.round(+val("ea"));if(!(n>=1))return;return run(()=>api.extend(t,n,val("eu")))}
+  if(a==="accept")return doAccept(id);
+  if(a==="reject")return doReject(id);
+  if(a==="submit")return doSubmit(id);
+  if(a==="decline")return doDecline(id);
+  if(a==="withdraw")return run(()=>api.withdraw(id),()=>pow("Request removed"));
+  if(a==="extend"){const it=itemById(id),n=Math.round(+val("ea_"+id));if(!(n>=1))return;return run(()=>api.extend(it,n,val("eu_"+id)),()=>pow("Deadline extended"))}
 });
 $app.addEventListener("change",e=>{
   const el=e.target;
-  if(el.id==="qt"){document.getElementById("qbox").style.display=el.checked?"grid":"none"}
+  if(el.dataset&&el.dataset.qt){const b=document.getElementById("qbox_"+el.dataset.qt);if(b)b.style.display=el.checked?"grid":"none"}
   if(el.dataset&&el.dataset.act==="qtoggle"){const id=el.dataset.id,on=el.checked;run(()=>api.setQuality(id,on))}
 });
 $app.addEventListener("submit",async e=>{
   e.preventDefault();
-  if(e.target.id==="loginForm"){
+  const id=e.target.id;
+  if(id==="loginForm"){
     const u=val("lu").trim().toLowerCase(),p=val("lp");
     const btn=e.target.querySelector("button[type=submit]");btn.disabled=true;
     try{await api.login(u,p);const name=await api.loadAll();enter(name);render()}
     catch(err){S.err=err.message;setErr("lerr",S.err);btn.disabled=false}
   }
-  if(e.target.id==="newForm")doCreate();
+  if(id==="newForm")doCreate();
+  if(id==="reqForm")doPropose();
+  if(id==="apprForm")doApprove(e.target.dataset.id);
 });
 document.addEventListener("keydown",e=>{if(e.key==="Escape"&&S.drawer){S.drawer=null;render()}});
 document.addEventListener("visibilitychange",()=>{if(!document.hidden&&S.user&&!S.drawer)reload()});
