@@ -5,6 +5,7 @@ node_modules/
 .DS_Store
 
 # Real staff IDs and passwords: never commit
-supabase/006_*
+*seed_users*
+!supabase/002_seed_users_v1.1.sql
 *Logins*
 local-only/
