@@ -158,6 +158,22 @@ tr:last-child td{border-bottom:0}
 @media print{.side,.pagehead,.as-top,.as-actions,.back,.subtabs,.toast,.msg{display:none!important}.shell{display:block}.main{padding:0;max-width:none}body{background:#fff;font-size:11px}
  .as-printhead{display:block;margin-bottom:8px}.as-how{display:none}.as-bar,.as-tbl td.gap.hi,.as-tbl td.self,.as-tbl td.supv{-webkit-print-color-adjust:exact;print-color-adjust:exact}
  .as-tbl{min-width:0}.as-bar.b{break-before:page}.as-bar.c{break-before:page}.tblwrap{overflow:visible}.as-ta{min-height:80px;border:1px solid #999}.as-tbl select.sc{border:0;appearance:none;background:none}}
+
+/* ===== v0.8: team, pending, history, activity, bin, superadmin ===== */
+.team td.c,.team th.c{text-align:center}.team td.bad{color:var(--bad);font-weight:700}.team td.hint{white-space:normal;min-width:130px}
+tr.clk{cursor:pointer}tr.clk:hover td{background:color-mix(in srgb,var(--accent) 6%,transparent)}tr.clk:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.grow{flex:1;min-width:220px;display:grid;gap:4px;font-size:13px;font-weight:600}
+.pick.many{max-height:230px;overflow:auto;grid-template-columns:repeat(auto-fill,minmax(190px,1fr))}.pick.many legend{grid-column:1/-1}
+.box.adm{border-style:dashed}.box.adm h3::before{content:"";display:inline-block;width:8px;height:8px;border-radius:2px;background:var(--gold);margin-right:8px}
+.tl{display:grid;background:var(--surface);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.tle{display:grid;grid-template-columns:150px 150px 1fr;gap:12px;padding:9px 14px;border-bottom:1px solid var(--line);font-size:13px;align-items:baseline}
+.tle:last-child{border-bottom:0}.tld{color:var(--text2);font-variant-numeric:tabular-nums}.tla{font-weight:600}.tls{color:var(--text)}
+.tlday{padding:8px 14px;background:var(--tint);font-size:12px;font-weight:700;color:var(--text2);border-bottom:1px solid var(--line)}
+.drawer .tle{grid-template-columns:1fr;gap:2px}.drawer .tl{font-size:13px}
+.row.static{cursor:default}.bin-act{display:flex;gap:8px}
+.as-tbl th.hf{color:#1F3864}.as-tbl td.fin{font-weight:800;font-size:15px;background:color-mix(in srgb,#1F3864 8%,transparent)}.as-tbl td.cm b{color:var(--text)}
+@media (max-width:760px){.tle{grid-template-columns:1fr;gap:2px}}
+@media print{.as-tbl td.fin{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
 </style>
 </head>
 <body>
@@ -401,7 +417,9 @@ const ck=r=>{if(r.error)throw new Error(r.error.message);return r.data};
 const iso=t=>new Date(t).toISOString();
 const todayStr=()=>{const d=new Date();return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0")};
 const newId=()=>(crypto.randomUUID?crypto.randomUUID():"xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g,c=>{const r=Math.random()*16|0;return(c==="x"?r:(r&3|8)).toString(16)}));
-const supervisorProfile=()=>Object.values(CFG.users).find(u=>u.role==="supervisor");
+const sups=()=>Object.entries(CFG.users).filter(([,u])=>u.role==="supervisor").sort((a,b)=>a[1].name.localeCompare(b[1].name));
+const mailOf=u=>u.trim().toLowerCase().replace(/[^a-z0-9._-]/g,"_")+EMAIL_DOMAIN;
+const dstr=x=>x?String(x).slice(0,10):"";
 
 const api={
   async restore(){
@@ -410,13 +428,13 @@ const api={
     ME={id:data.session.user.id};return true;
   },
   async login(username,password){
-    const r=await sb.auth.signInWithPassword({email:username.trim().toLowerCase()+EMAIL_DOMAIN,password});
+    const r=await sb.auth.signInWithPassword({email:mailOf(username),password});
     if(r.error){const m=r.error.message||"";throw new Error(/invalid login credentials/i.test(m)?"Username or password is incorrect.":"Login failed: "+m)}
     ME={id:r.data.user.id};
   },
   async logout(){await sb.auth.signOut();ME=null},
   async loadAll(){
-    const [pr,tk,as,rt,ms,ex,tm,am]=await Promise.all([
+    const [pr,tk,as,rt,ms,ex,tm,am,ar]=await Promise.all([
       sb.from("profiles").select("*"),
       sb.from("tasks").select("*"),
       sb.from("task_assignments").select("*"),
@@ -424,38 +442,56 @@ const api={
       sb.from("task_messages").select("*").order("created_at"),
       sb.from("task_extensions").select("*").order("created_at"),
       sb.rpc("task_team"),
-      sb.from("assessments").select("*")
+      sb.from("assessments").select("*"),
+      sb.from("assessment_ratings").select("*")
     ]);
-    const profiles=ck(pr),tasks=ck(tk),asg=ck(as),ratings=ck(rt),msgs=ck(ms),exts=ck(ex),team=ck(tm)||[],amRows=ck(am)||[];
+    const profiles=ck(pr),tasks=ck(tk),asg=ck(as),ratings=ck(rt),msgs=ck(ms),exts=ck(ex),team=ck(tm)||[],amRows=ck(am)||[],arRows=ck(ar)||[];
     CFG.users={};
     for(const k in uidName)delete uidName[k];
-    profiles.forEach(p=>{CFG.users[p.username]={id:p.id,name:p.full_name,role:p.role};uidName[p.id]=p.username});
+    profiles.forEach(p=>{CFG.users[p.username]={id:p.id,name:p.full_name,role:p.role,member:!!p.is_member,designation:p.designation||"",staffId:p.staff_id||p.username};uidName[p.id]=p.username});
     const me=profiles.find(p=>p.id===ME.id);
-    if(!me)throw new Error("No profile found for this account. Run the seed SQL again.");
+    if(!me)throw new Error("No profile found for this account. Ask the administrator to check your account.");
     ME.username=me.username;
+    const admin=me.role==="superadmin";
     const tById={};
     const all=tasks.map(t=>{const o={id:t.id,title:t.title,desc:t.description,priority:t.priority,amount:t.amount,unit:t.unit,
-      createdBy:uidName[t.created_by]||"?",proposedBy:t.proposed_by?(uidName[t.proposed_by]||"?"):null,proposal:t.proposal,
-      declineReason:t.decline_reason||"",createdAt:Date.parse(t.created_at),items:[]};tById[t.id]=o;return o});
+      createdBy:t.created_by?(uidName[t.created_by]||"?"):null,proposedBy:t.proposed_by?(uidName[t.proposed_by]||"?"):null,proposal:t.proposal,
+      declineReason:t.decline_reason||"",createdAt:Date.parse(t.created_at),deletedAt:t.deleted_at?Date.parse(t.deleted_at):null,
+      deletedBy:t.deleted_by?(uidName[t.deleted_by]||"?"):null,items:[]};tById[t.id]=o;return o});
     asg.forEach(a=>{
       const t=tById[a.task_id];if(!t)return;
       const rs=ratings.filter(r=>r.assignment_id===a.id);
       const others=team.filter(x=>x.task_id===a.task_id&&x.username!==uidName[a.assignee_id]).map(x=>x.full_name);
       t.items.push({id:a.id,taskId:t.id,title:t.title,desc:t.desc,priority:t.priority,amount:t.amount,unit:t.unit,
         assignee:uidName[a.assignee_id]||"?",qualityOn:a.quality_on,startAt:Date.parse(a.start_at),deadlineAt:Date.parse(a.deadline_at),
+        origDeadlineAt:a.orig_deadline_at?Date.parse(a.orig_deadline_at):null,
         status:a.status,submittedAt:a.submitted_at?Date.parse(a.submitted_at):null,submitNote:a.submit_note||"",revisions:a.revisions,
         extensions:exts.filter(e=>e.assignment_id===a.id),
         messages:msgs.filter(m=>m.assignment_id===a.id).map(m=>({text:m.body,at:Date.parse(m.created_at)})),
         ratings:rs.length?Object.fromEntries(rs.map(r=>[r.criterion,r.score])):null,team:others});
     });
-    db.tasks=all.filter(t=>t.proposal==="approved");
+    const live=all.filter(t=>!t.deletedAt);
+    db.tasks=live.filter(t=>t.proposal==="approved");
     db.items=db.tasks.flatMap(t=>t.items);
-    db.requests=all.filter(t=>t.proposal!=="approved").sort((a,b)=>b.createdAt-a.createdAt);
-    db.assess=amRows.map(a=>({id:a.id,employee:uidName[a.employee_id]||"?",month:String(a.month).slice(0,7),
-      empCode:a.emp_code||"",designation:a.designation||"",department:a.department||"",supDesignation:a.sup_designation||"",
-      reviewDate:a.review_date||"",self:a.self_scores||{},sup:a.sup_scores||{},
-      b:[a.b1||"",a.b2||"",a.b3||""],c:[a.c1||"",a.c2||"",a.c3||"",a.c4||""],
-      empSigned:a.emp_signed_at?Date.parse(a.emp_signed_at):null,supSigned:a.sup_signed_at?Date.parse(a.sup_signed_at):null}));
+    db.requests=live.filter(t=>t.proposal!=="approved").sort((a,b)=>b.createdAt-a.createdAt);
+    db.allTasks=all.filter(t=>t.proposal==="approved");   // includes deleted (administrator only receives these)
+    const mkA=a=>{
+      const sp={};
+      arRows.filter(r=>r.assessment_id===a.id).forEach(r=>{sp[uidName[r.supervisor_id]||"?"]={scores:r.scores||{},designation:r.designation||"",reviewDate:dstr(r.review_date),signed:r.signed_at?Date.parse(r.signed_at):null}});
+      return{id:a.id,employee:uidName[a.employee_id]||"?",month:String(a.month).slice(0,7),
+        empCode:a.emp_code||"",designation:a.designation||"",department:a.department||"",
+        self:a.self_scores||{},sups:sp,b:[a.b1||"",a.b2||"",a.b3||""],c:[a.c1||"",a.c2||"",a.c3||"",a.c4||""],cBy:a.c_by?(uidName[a.c_by]||""):"",
+        empSigned:a.emp_signed_at?Date.parse(a.emp_signed_at):null,deletedAt:a.deleted_at?Date.parse(a.deleted_at):null,deletedBy:a.deleted_by?(uidName[a.deleted_by]||""):""};
+    };
+    const allA=amRows.map(mkA);
+    db.assess=allA.filter(a=>!a.deletedAt);
+    db.bin={tasks:all.filter(t=>t.deletedAt&&t.proposal==="approved"),requests:all.filter(t=>t.deletedAt&&t.proposal!=="approved"),assess:allA.filter(a=>a.deletedAt)};
+    db.activity=[];
+    if(admin){
+      const lg=await sb.from("activity_log").select("*").order("id",{ascending:false}).limit(1500);
+      db.activity=(ck(lg)||[]).map(r=>({id:r.id,at:Date.parse(r.at),actor:r.actor_name,action:r.action,entity:r.entity,taskId:r.task_id,assignmentId:r.assignment_id,
+        subject:r.subject_id?(uidName[r.subject_id]||""):"",summary:r.summary,details:r.details}));
+    }
     return me.username;
   },
   async createTask(t){
@@ -469,13 +505,11 @@ const api={
     ck(await sb.from("task_assignments").insert(rows));
   },
   async propose(t){
-    const sup=supervisorProfile();
-    if(!sup)throw new Error("No supervisor found for your account.");
-    ck(await sb.from("tasks").insert({id:newId(),title:t.title,description:t.desc,created_by:sup.id,proposed_by:ME.id,proposal:"pending",amount:t.amount,unit:t.unit}));
+    ck(await sb.from("tasks").insert({id:newId(),title:t.title,description:t.desc,proposed_by:ME.id,proposal:"pending",amount:t.amount,unit:t.unit}));
   },
   async withdraw(taskId){ck(await sb.from("tasks").delete().eq("id",taskId))},
   async approve(task,f){
-    ck(await sb.from("tasks").update({priority:f.priority,amount:f.amount,unit:f.unit,proposal:"approved"}).eq("id",task.id));
+    ck(await sb.from("tasks").update({priority:f.priority,amount:f.amount,unit:f.unit,proposal:"approved",created_by:ME.id,decline_reason:""}).eq("id",task.id));
     await api._assign(task.id,f.assignees,f.qualityOn,f.amount,f.unit);
   },
   async decline(task,reason){ck(await sb.from("tasks").update({proposal:"declined",decline_reason:reason}).eq("id",task.id))},
@@ -498,20 +532,48 @@ const api={
     ck(await sb.from("task_assignments").update({deadline_at:iso(extendedDeadline(it,amount,unit))}).eq("id",it.id));
     ck(await sb.from("task_extensions").insert({assignment_id:it.id,amount,unit}));
   },
+  async setQuality(id,on){ck(await sb.from("task_assignments").update({quality_on:on}).eq("id",id))},
+
+  /* ----- Monthly assessment ----- */
   async saveSelf(d,submit){
-    ck(await sb.rpc("save_my_assessment",{p_month:d.month+"-01",p_emp_code:d.empCode,p_designation:d.designation,p_department:d.department,
+    ck(await sb.rpc("save_self_assessment",{p_employee:CFG.users[d.emp].id,p_month:d.month+"-01",p_emp_code:d.empCode,p_designation:d.designation,p_department:d.department,
       p_scores:d.self,p_b1:d.b[0],p_b2:d.b[1],p_b3:d.b[2],p_submit:!!submit}));
   },
-  async saveSup(d,sign){
-    const row={employee_id:CFG.users[d.emp].id,month:d.month+"-01",sup_designation:d.supDesignation,review_date:d.reviewDate||null,
-      sup_scores:d.sup,c1:d.c[0],c2:d.c[1],c3:d.c[2],c4:d.c[3]};
-    if(sign){row.sup_signed_at=iso(Date.now());if(!row.review_date)row.review_date=todayStr()}
-    ck(await sb.from("assessments").upsert(row,{onConflict:"employee_id,month"}));
+  /* One supervisor column (and Part C fields passed in pc). who = username of the supervisor the column belongs to. */
+  async saveSup(d,who,sign,pc){
+    const col=d.sups[who]||{scores:{},designation:"",reviewDate:""};
+    ck(await sb.rpc("save_sup_assessment",{p_employee:CFG.users[d.emp].id,p_month:d.month+"-01",p_supervisor:CFG.users[who].id,p_scores:col.scores||{},
+      p_designation:col.designation||"",p_review_date:sign&&!col.reviewDate?todayStr():(col.reviewDate||null),p_c:pc&&Object.keys(pc).length?pc:null,p_sign:!!sign}));
   },
-  async reopen(d,which){
-    ck(await sb.from("assessments").update(which==="emp"?{emp_signed_at:null}:{sup_signed_at:null}).eq("employee_id",CFG.users[d.emp].id).eq("month",d.month+"-01"));
+  async reopen(d,which,who){
+    ck(await sb.rpc("reopen_assessment",{p_employee:CFG.users[d.emp].id,p_month:d.month+"-01",p_which:which,p_supervisor:who?CFG.users[who].id:null}));
   },
-  async setQuality(id,on){ck(await sb.from("task_assignments").update({quality_on:on}).eq("id",id))}
+
+  /* ----- Administrator ----- */
+  async updateTask(id,f){ck(await sb.from("tasks").update(f).eq("id",id))},
+  async updateItem(id,f){ck(await sb.from("task_assignments").update(f).eq("id",id))},
+  async binTask(id){ck(await sb.from("tasks").update({deleted_at:iso(Date.now()),deleted_by:ME.id}).eq("id",id))},
+  async restoreTask(id){ck(await sb.from("tasks").update({deleted_at:null,deleted_by:null}).eq("id",id))},
+  async purgeTask(id){ck(await sb.from("tasks").delete().eq("id",id))},
+  async resetTask(id,restart,amount,unit){
+    ck(await sb.rpc("admin_reset_task",{p_task:id,p_new_deadline:restart?iso(calcDeadline(Date.now(),amount,unit)):null}));
+  },
+  async addAssignee(task,user,qualityOn){await api._assign(task.id,[user],qualityOn,task.amount,task.unit)},
+  async removeAssignee(id){ck(await sb.from("task_assignments").delete().eq("id",id))},
+  async editResult(it,res,q,ratings){
+    if(q){
+      const rows=Object.entries(ratings).map(([criterion,score])=>({assignment_id:it.id,criterion,score}));
+      ck(await sb.from("quality_ratings").upsert(rows,{onConflict:"assignment_id,criterion"}));
+    }else ck(await sb.from("quality_ratings").delete().eq("assignment_id",it.id));
+    const upd={status:res,quality_on:q};
+    if(res==="completed"||res==="partial"){upd.reviewed_at=iso(Date.now());if(!it.submittedAt)upd.submitted_at=iso(Date.now())}
+    ck(await sb.from("task_assignments").update(upd).eq("id",it.id));
+  },
+  async reopenRequest(id){ck(await sb.from("tasks").update({proposal:"pending",decline_reason:""}).eq("id",id))},
+  async binAssess(id){ck(await sb.from("assessments").update({deleted_at:iso(Date.now()),deleted_by:ME.id}).eq("id",id))},
+  async restoreAssess(id){ck(await sb.from("assessments").update({deleted_at:null,deleted_by:null}).eq("id",id))},
+  async purgeAssess(id){ck(await sb.from("assessments").delete().eq("id",id))},
+  async setPassword(user,pw){ck(await sb.rpc("admin_set_password",{p_user:CFG.users[user].id,p_password:pw}))}
 };
 function extendedDeadline(t,amount,unit){
   if(isHourly(t))return t.deadlineAt+amount*UNIT[unit];
@@ -520,18 +582,23 @@ function extendedDeadline(t,amount,unit){
 </script>
 <script>
 /* ===== State and helpers ===== */
-let db={tasks:[],items:[],requests:[],assess:[]};
-let S={user:null,tab:"tasks",member:null,msub:"tasks",amonth:null,draft:null,dirty:false,drawer:null,err:"",booting:true,banner:""};
+let db={tasks:[],items:[],requests:[],assess:[],allTasks:[],bin:{tasks:[],requests:[],assess:[]},activity:[]};
+let S={user:null,tab:"tasks",member:null,msub:"tasks",amonth:null,pmonth:null,hist:null,hq:"",af:"all",aq:"",draft:null,dirty:false,drawer:null,err:"",booting:true,banner:""};
 const $app=document.getElementById("app");
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const taskById=id=>db.tasks.find(t=>t.id===id)||db.requests.find(t=>t.id===id);
 const itemById=id=>db.items.find(i=>i.id===id);
 const myItem=taskId=>db.items.find(i=>i.taskId===taskId&&i.assignee===S.user);
-const members=()=>Object.entries(CFG.users).filter(([,u])=>u.role==="member");
+const members=()=>Object.entries(CFG.users).filter(([,u])=>u.member).sort((a,b)=>a[1].name.localeCompare(b[1].name));
 const nm=u=>CFG.users[u]?CFG.users[u].name:u;
-const isSup=()=>S.user&&CFG.users[S.user]&&CFG.users[S.user].role==="supervisor";
-const AVC={odin:"#4B5B7A",tony:"#2F6F6B",thor:"#3A5FB0",loki:"#7A5A8C"};
-const av=u=>`<span class="av" style="--c:${AVC[u]||"#55627A"}" title="${esc(nm(u))}">${esc(nm(u)[0])}</span>`;
+const isSup=()=>S.user&&CFG.users[S.user]&&(CFG.users[S.user].role==="supervisor"||CFG.users[S.user].role==="superadmin");
+const isAdmin=()=>S.user&&CFG.users[S.user]&&CFG.users[S.user].role==="superadmin";
+const isMem=()=>S.user&&CFG.users[S.user]&&CFG.users[S.user].member;
+const short=u=>{const n=nm(u).trim().split(/\s+/);return n[0]};
+const ROLE={superadmin:"Superadmin",supervisor:"Supervisor",member:"Team member"};
+const AVP=["#4B5B7A","#2F6F6B","#3A5FB0","#7A5A8C","#8A5A3C","#3F7A4A","#6B5B2F","#2F6A8A","#8A3F5A","#5A6B3F"];
+const hue=u=>{let h=0;for(const c of String(u))h=(h*31+c.charCodeAt(0))>>>0;return AVP[h%AVP.length]};
+const av=u=>`<span class="av" style="--c:${hue(u)}" title="${esc(nm(u))}">${esc(nm(u)[0])}</span>`;
 const EMB=`<svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8"/><path d="M9 22v-5M16 22v-9M23 22v-13" stroke-width="3" stroke-linecap="round"/></svg>`;
 const pips=v=>`<div class="pips" aria-hidden="true">`+[1,2,3,4,5,6].map(i=>`<span class="${v!==null&&v!==undefined&&i<=Math.round(v)?"on":""}"></span>`).join("")+`</div>`;
 let NAV="";
@@ -593,7 +660,7 @@ function scoreTable(items){
 }
 
 /* ===== Shell ===== */
-const TITLES={tasks:"Tasks",requests:"Requests",members:"Members",current:"Current tasks",late:"Late tasks",completed:"Completed tasks",myreq:"My requests",score:"My scores",asm:"Monthly assessment",rubric:"Rubric"};
+const TITLES={tasks:"Tasks",requests:"Requests",members:"Team",pending:"Pending",history:"Task history",activity:"Activity",bin:"Bin",mywork:"My work",myasm:"My assessment",current:"Current tasks",late:"Late tasks",completed:"Completed tasks",myreq:"My requests",score:"My scores",asm:"Monthly assessment",rubric:"Rubric"};
 function render(){
   if(S.booting){$app.innerHTML=`<div class="login"><div class="login-card">${EMB}<h1>Performance Tracker</h1><p class="hint">Loading...</p></div></div>`;return}
   if(!S.user){$app.innerHTML=loginView();return}
@@ -605,12 +672,12 @@ function render(){
   if(sup&&key==="members"&&S.member)title=nm(S.member);
   const bn=S.banner?`<div class="msg bad">${esc(S.banner)}</div>`:"";
   $app.innerHTML=`<div class="shell"><aside class="side"><div class="brandrow">${EMB}<span>Performance Tracker</span></div><nav class="nav" role="tablist">${NAV}</nav>
-  <div class="usercard">${av(S.user)}<div><div class="un">${esc(u.name)}</div><div class="ur">${u.role}</div></div><button class="btn sm" data-act="logout">Log out</button></div></aside>
+  <div class="usercard">${av(S.user)}<div><div class="un">${esc(u.name)}</div><div class="ur">${ROLE[u.role]}</div></div><button class="btn sm" data-act="logout">Log out</button></div></aside>
   <main class="main"><div class="pagehead"><h1>${esc(title)}</h1><button class="btn sm" data-act="refresh">Refresh</button></div>${bn}${body}</main></div>${S.drawer?drawerView():""}`;
 }
 function loginView(){
-  return `<div class="login"><form class="login-card" id="loginForm">${EMB}<div><h1>Performance Tracker</h1><p class="hint" style="margin:4px 0 0">Sign in with your username and password.</p></div>
-  <label for="lu">Username<input id="lu" type="text" autocomplete="username" autocapitalize="none"></label>
+  return `<div class="login"><form class="login-card" id="loginForm">${EMB}<div><h1>Performance Tracker</h1><p class="hint" style="margin:4px 0 0">Sign in with your staff ID and password.</p></div>
+  <label for="lu">Staff ID<input id="lu" type="text" autocomplete="username" autocapitalize="none"></label>
   <label for="lp">Password<input id="lp" type="password" autocomplete="current-password"></label>
   <div class="err" id="lerr">${esc(S.err)}</div><button class="btn primary" type="submit">Sign in</button></form></div>`;
 }
@@ -626,18 +693,37 @@ function monthList(emp){
   return out.sort().reverse();
 }
 const asmFor=(emp,month)=>db.assess.find(a=>a.employee===emp&&a.month===month);
+const supSigned=(a,u)=>!!(a&&a.sups[u]&&a.sups[u].signed);
 function asmStatus(a){
   if(!a)return{l:"Not started",c:""};
-  if(a.empSigned&&a.supSigned)return{l:"Complete",c:"done"};
-  if(a.empSigned)return{l:"Awaiting supervisor",c:"rev"};
-  if(a.supSigned)return{l:"Awaiting employee",c:"rev"};
+  const all=sups(),n=all.filter(([u])=>supSigned(a,u)).length;
+  if(a.empSigned&&n===all.length)return{l:"Complete",c:"done"};
+  if(a.empSigned)return{l:`Awaiting supervisors (${n} of ${all.length})`,c:"rev"};
+  if(n===all.length&&n>0)return{l:"Awaiting employee",c:"rev"};
   return{l:"In progress",c:""};
 }
+/* Final rating per criterion = average of the supervisors who have rated it. */
+function finalScores(sp){
+  const out={};
+  for(let k=1;k<=10;k++){
+    const v=Object.values(sp).map(c=>c.scores&&c.scores[k]).filter(x=>typeof x==="number");
+    if(v.length)out[k]=v.reduce((a,b)=>a+b,0)/v.length;
+  }
+  return out;
+}
+const n1=x=>Number.isInteger(x)?String(x):x.toFixed(1);
+const snapSelf=d=>JSON.stringify([d.self,d.b,d.empCode,d.designation,d.department]);
+const snapSup=(d,u)=>{const c=d.sups[u]||{};return JSON.stringify([c.scores||{},c.designation||"",c.reviewDate||""])};
+function stamp(d){d.orig={self:snapSelf(d),sup:Object.fromEntries(sups().map(([u])=>[u,snapSup(d,u)])),c:[...d.c]};return d}
 function blankDraft(emp,month){
   const mine=db.assess.filter(a=>a.employee===emp&&a.month<month).sort((a,b)=>b.month.localeCompare(a.month))[0];
-  const anySup=db.assess.filter(a=>a.supDesignation).sort((a,b)=>b.month.localeCompare(a.month))[0];
-  return{emp,month,empCode:mine?mine.empCode:"",designation:mine?mine.designation:"",department:mine?mine.department:"",
-    supDesignation:anySup?anySup.supDesignation:"",reviewDate:"",self:{},sup:{},b:["","",""],c:["","","",""],empSigned:null,supSigned:null,exists:false};
+  const sp={};
+  sups().forEach(([u])=>{
+    const prev=db.assess.filter(a=>a.sups[u]&&a.sups[u].designation).sort((a,b)=>b.month.localeCompare(a.month))[0];
+    sp[u]={scores:{},designation:prev?prev.sups[u].designation:(CFG.users[u].designation||""),reviewDate:"",signed:null};
+  });
+  return stamp({emp,month,empCode:mine?mine.empCode:CFG.users[emp].staffId||"",designation:mine?mine.designation:(CFG.users[emp].designation||""),department:mine?mine.department:"HRM",
+    self:{},sups:sp,b:["","",""],c:["","","",""],cBy:"",empSigned:null,exists:false});
 }
 /* The draft holds what is on screen. It is rebuilt from the saved record unless there are unsaved edits. */
 function ensureDraft(emp){
@@ -645,69 +731,96 @@ function ensureDraft(emp){
   if(S.dirty&&S.draft&&S.draft.emp===emp&&S.draft.month===month)return S.draft;
   S.dirty=false;
   const a=asmFor(emp,month);
-  S.draft=a?{...a,emp,self:{...a.self},sup:{...a.sup},b:[...a.b],c:[...a.c],exists:true}:blankDraft(emp,month);
+  if(a){
+    const sp={};
+    sups().forEach(([u])=>{const c=a.sups[u];sp[u]=c?{scores:{...c.scores},designation:c.designation,reviewDate:c.reviewDate,signed:c.signed}:{scores:{},designation:CFG.users[u].designation||"",reviewDate:"",signed:null}});
+    S.draft=stamp({...a,emp,self:{...a.self},sups:sp,b:[...a.b],c:[...a.c],exists:true});
+  }else S.draft=blankDraft(emp,month);
   return S.draft;
 }
-const scoreSel=(who,k,v,ed)=>{
+const scoreSel=(who,u,k,v,ed)=>{
+  const lab=who==="self"?"Self":nm(u);
   if(!ed)return `<span class="scv${typeof v==="number"&&v<=2?" low":""}">${typeof v==="number"?v:""}</span>`;
-  return `<select class="sc${typeof v==="number"&&v<=2?" low":""}" data-score="${who}" data-k="${k}" aria-label="${who==="self"?"Self":"Supervisor"} score for criterion ${k}"><option value=""></option>`+
+  return `<select class="sc${typeof v==="number"&&v<=2?" low":""}" data-score="${who}" data-u="${u||""}" data-k="${k}" aria-label="${esc(lab)} score for criterion ${k}"><option value=""></option>`+
     [6,5,4,3,2,1,0].map(n=>`<option value="${n}"${v===n?" selected":""}>${n} · ${asmLabel(n)}</option>`).join("")+`</select>`;
 };
+function asmPerms(d){
+  const me=S.user,admin=isAdmin(),meSup=CFG.users[me].role==="supervisor";
+  return{admin,meSup,
+    emp:admin||(me===d.emp&&!d.empSigned),
+    col:u=>admin||(meSup&&u===me&&!supSigned(d,u)),
+    c:admin||(meSup&&!supSigned(d,me))};
+}
 function asmView(emp){
   const month=S.amonth||curMonth();S.amonth=month;
-  const d=ensureDraft(emp),sup=isSup();
-  const canEmp=!sup&&!d.empSigned,canSup=sup&&!d.supSigned;
+  const d=ensureDraft(emp),P=asmPerms(d),sl=sups(),admin=P.admin;
   const st=asmStatus(d.exists?d:null);
   const fv=(f,ed,type)=>ed?`<input type="${type||"text"}" data-f="${f}" value="${esc(d[f])}" aria-label="${f}">`:
-    `<div class="ro">${f==="reviewDate"&&d.reviewDate?fmtD(Date.parse(d.reviewDate+"T00:00:00")):(esc(d[f])||'<span class="hint">Not filled in</span>')}</div>`;
-  const sp=supervisorProfile();
-  const sS=asmSummary(d.self),fS=asmSummary(d.sup),disc=asmDiscuss(d.self,d.sup);
-  const fmt=(x,f)=>x===null?"":f(x);
+    `<div class="ro">${esc(d[f])||'<span class="hint">Not filled in</span>'}</div>`;
+  const sv=(u,f,type)=>{const c=d.sups[u],ed=P.col(u);
+    return ed?`<input type="${type||"text"}" data-sf="${f}" data-u="${u}" value="${esc(c[f])}" aria-label="${esc(nm(u))} ${f}">`:
+      `<div class="ro">${f==="reviewDate"&&c[f]?fmtD(Date.parse(c[f]+"T00:00:00")):(esc(c[f])||'<span class="hint">Not filled in</span>')}</div>`};
+  const fin=finalScores(d.sups),sS=asmSummary(d.self),fF=asmSummary(fin),disc=asmDiscuss(d.self,fin);
+  const gapOf=k=>(typeof d.self[k]==="number"&&typeof fin[k]==="number")?d.self[k]-fin[k]:null;
+  const nrated=sl.filter(([u])=>Object.keys(d.sups[u].scores).length>0).length,nsigned=sl.filter(([u])=>supSigned(d,u)).length;
+  const prov=nsigned<sl.length;
   const rows=[1,2,3,4,5,6,7,8,9,10].map(k=>{
-    const s=d.self[k],f=d.sup[k],g=asmGap(d.self,d.sup,k),c=ASM.criteria[k-1];
+    const s=d.self[k],c=ASM.criteria[k-1],g=gapOf(k);
+    const cm=sl.map(([u])=>{const v=d.sups[u].scores[k];return typeof v==="number"?`<div><b>${esc(short(u))}:</b> ${esc(asmComment(k,v))}</div>`:""}).join("");
     return `<tr><td class="c">${k}</td><td class="crit"><b>${esc(c.n)}</b><div class="look">${esc(c.look)}</div></td>
-    <td class="c self">${scoreSel("self",k,s,canEmp)}</td><td class="cm">${esc(asmComment(k,s))}</td>
-    <td class="c supv">${scoreSel("sup",k,f,canSup)}</td><td class="cm">${esc(asmComment(k,f))}</td>
-    <td class="c gap${g!==null&&g>=2?" hi":""}">${g===null?"":g}</td></tr>`}).join("");
-  const sumRow=(lab,a,b)=>`<tr><td>${lab}</td><td class="c">${a}</td><td class="c">${b}</td></tr>`;
+    <td class="c self">${scoreSel("self","",k,s,P.emp)}</td><td class="cm">${esc(asmComment(k,s))}</td>
+    ${sl.map(([u])=>`<td class="c supv">${scoreSel("sup",u,k,d.sups[u].scores[k],P.col(u))}</td>`).join("")}
+    <td class="c fin">${typeof fin[k]==="number"?n1(+fin[k].toFixed(1)):""}</td><td class="cm">${cm}</td>
+    <td class="c gap${g!==null&&g>=2?" hi":""}">${g===null?"":n1(+g.toFixed(1))}</td></tr>`}).join("");
+  const sumRow=(lab,self,perSup,fl)=>`<tr><td>${lab}</td><td class="c">${self}</td>${perSup.map(x=>`<td class="c">${x}</td>`).join("")}<td class="c"><b>${fl}</b></td></tr>`;
+  const sSup=sl.map(([u])=>asmSummary(d.sups[u].scores));
+  const f2=x=>x===null?"":x.toFixed(2),tt=x=>x===null?"":n1(+x.toFixed(1)),pc=x=>x===null?"":Math.round(x*100)+"%";
   const box=(arr,hints,key,ed,cls)=>hints.map(([l,h],i)=>`<div class="as-item"><div class="as-lab ${cls}">${l}</div><div class="hint">${h}</div>`+
     (ed?`<textarea class="as-ta ${cls}" data-f="${key}" data-i="${i}" aria-label="${esc(l)}">${esc(arr[i])}</textarea>`:
         `<div class="ro big">${esc(arr[i])||'<span class="hint">Not filled in yet</span>'}</div>`)+`</div>`).join("");
   const ts=t=>fmtDT(t);
   let acts="";
-  if(!sup){
-    if(canEmp)acts=`<button class="btn" data-act="asave">Save draft</button><button class="btn primary" data-act="asubmit">Submit to supervisor</button>`;
-    else acts=`<span class="hint">Submitted ${ts(d.empSigned)}. Ask your supervisor to reopen it if you need to change something.</span>`;
+  const btn=(l,act,extra,cls)=>`<button class="btn${cls?" "+cls:""}" data-act="${act}" ${extra||""}>${l}</button>`;
+  if(admin){
+    acts=btn("Save changes","asave")+(!d.empSigned?btn("Submit employee section","asign",'data-u="emp"'):btn("Reopen employee section","areopen",'data-k="emp"'))+
+      sl.map(([u])=>supSigned(d,u)?btn("Reopen "+esc(short(u))+"'s rating","areopen",`data-k="sup" data-u="${u}"`):btn("Finalise "+esc(short(u))+"'s rating","asign",`data-u="${u}"`)).join("")+
+      (d.exists?btn("Move to bin","abin","","danger"):"");
+  }else if(!P.meSup){
+    if(P.emp)acts=btn("Save draft","asave")+btn("Submit to supervisors","asign",'data-u="emp"',"primary");
+    else acts=`<span class="hint">Submitted ${ts(d.empSigned)}. Ask a supervisor to reopen it if you need to change something.</span>`;
   }else{
-    if(canSup)acts=`<button class="btn" data-act="asave">Save draft</button><button class="btn primary" data-act="asubmit">Finalise assessment</button>`;
-    if(d.empSigned)acts+=`<button class="btn" data-act="areopen" data-k="emp">Reopen employee section</button>`;
-    if(d.supSigned)acts+=`<button class="btn" data-act="areopen" data-k="sup">Reopen supervisor section</button>`;
+    if(P.col(S.user))acts=btn("Save draft","asave")+btn("Finalise my rating","asign",`data-u="${S.user}"`,"primary");
+    else acts=`<span class="hint">You finalised your rating ${ts(d.sups[S.user].signed)}.</span>`;
+    if(d.empSigned)acts+=btn("Reopen employee section","areopen",'data-k="emp"');
+    if(supSigned(d,S.user))acts+=btn("Reopen my rating","areopen",'data-k="sup"');
   }
+  const detRows=sl.map(([u])=>`<span class="lab">${esc(short(u))}: designation</span>${sv(u,"designation")}<span class="lab">${esc(short(u))}: review date</span>${sv(u,"reviewDate","date")}`).join("");
+  const cby=d.cBy?`<div class="hint">Last written by ${esc(nm(d.cBy))}. Either supervisor can write this part.</div>`:`<div class="hint">Either supervisor can write this part.</div>`;
   return `<div class="as">
-  <div class="as-printhead"><b>Padakhep Manabik Unnayan Kendra (PMUK)</b><br>Monthly Performance Soft Assessment: Employee and Supervisor</div>
+  <div class="as-printhead"><b>Padakhep Manabik Unnayan Kendra (PMUK)</b><br>Monthly Performance Soft Assessment: Employee and Supervisors</div>
   <div class="bar as-top"><label class="as-month">Evaluation month<select id="amonth">${monthList(emp).map(m=>{const a=asmFor(emp,m);return `<option value="${m}"${m===month?" selected":""}>${monthLabel(m)}${a?" · "+asmStatus(a).l:""}</option>`}).join("")}</select></label>
   <span class="pill ${st.c}">${st.l}</span><span style="flex:1"></span><button class="btn sm" data-act="aprint">Print</button></div>
-  <div class="as-how"><b>How to fill.</b> 1) Employee: rate yourself 0 to 6 on each criterion and complete Part B, then submit. 2) Supervisor: rate the employee 0 to 6 and complete Part C, then finalise. 3) The comment next to each score fills in automatically from the Rubric tab. 4) Discuss any criterion where the self score is 2 or more above the supervisor's score (highlighted). The supervisor's score is the final rating. Do not use 0 for weak performance: 0 means not demonstrated.</div>
+  <div class="as-how"><b>How to fill.</b> 1) Employee: rate yourself 0 to 6 on each criterion and complete Part B, then submit. 2) Each supervisor: rate the employee 0 to 6 in their own column, then finalise. One supervisor writes Part C. 3) The final rating for each criterion is the average of the supervisors' scores (provisional until both have finalised). 4) Discuss any criterion where the self score is 2 or more above the final rating (highlighted). Do not use 0 for weak performance: 0 means not demonstrated.</div>
   <div class="as-det">
-   <span class="lab">Employee name</span><div class="ro">${esc(nm(emp))}</div><span class="lab">Supervisor name</span><div class="ro">${esc(sp?sp.name:"")}</div>
-   <span class="lab">Employee ID</span>${fv("empCode",canEmp)}<span class="lab">Supervisor designation</span>${fv("supDesignation",canSup)}
-   <span class="lab">Designation</span>${fv("designation",canEmp)}<span class="lab">Evaluation month</span><div class="ro">${monthLabel(month)}</div>
-   <span class="lab">Department / Cell</span>${fv("department",canEmp)}<span class="lab">Date of review</span>${fv("reviewDate",canSup,"date")}
+   <span class="lab">Employee name</span><div class="ro">${esc(nm(emp))}</div><span class="lab">Supervisors</span><div class="ro">${esc(sl.map(([u])=>nm(u)).join(", "))}</div>
+   <span class="lab">Employee ID</span>${fv("empCode",P.emp)}<span class="lab">Evaluation month</span><div class="ro">${monthLabel(month)}</div>
+   <span class="lab">Designation</span>${fv("designation",P.emp)}<span class="lab">Department / Cell</span>${fv("department",P.emp)}
+   ${detRows}
   </div>
   <div class="as-bar a">Part A: Ratings (0 to 6)</div>
-  <div class="tblwrap"><table class="as-tbl"><thead><tr><th>#</th><th>Criterion and what we look for</th><th class="hs">Self score (0-6)</th><th class="hs">Self-rating comment</th><th class="hc">Supervisor score (0-6)</th><th class="hc">Supervisor-rating comment</th><th>Gap (self − supervisor)</th></tr></thead><tbody>${rows}</tbody></table></div>
-  <div class="as-sumwrap"><table class="as-sum"><thead><tr><th>Summary</th><th class="hs">Self</th><th class="hc">Supervisor (final)</th></tr></thead><tbody>
-   ${sumRow("Criteria rated (of 10)",sS.count,fS.count)}
-   ${sumRow("Total score (out of 60)",fmt(sS.total,x=>x),fmt(fS.total,x=>x))}
-   ${sumRow("Average score (out of 6)",fmt(sS.avg,x=>x.toFixed(2)),fmt(fS.avg,x=>x.toFixed(2)))}
-   ${sumRow("Percentage",fmt(sS.pct,x=>Math.round(x*100)+"%"),fmt(fS.pct,x=>Math.round(x*100)+"%"))}
-   ${sumRow("Rating band",esc(sS.band),esc(fS.band))}
-   <tr><td>Criteria to discuss (self 2+ above supervisor)</td><td class="c hi2" colspan="2">${disc}</td></tr></tbody></table>
-   <p class="hint">The supervisor's score is the final rating; the self-rating is for discussion. Bands are on the Rubric tab.</p></div>
-  <div class="as-bar b">Part B: Employee section</div>${box(d.b,ASM.partB,"b",canEmp,"b")}
-  <div class="as-bar c">Part C: Supervisor section</div>${box(d.c,ASM.partC,"c",canSup,"c")}
+  <div class="tblwrap"><table class="as-tbl"><thead><tr><th>#</th><th>Criterion and what we look for</th><th class="hs">Self score (0-6)</th><th class="hs">Self-rating comment</th>${sl.map(([u])=>`<th class="hc">${esc(short(u))}'s score (0-6)</th>`).join("")}<th class="hf">Final (average)${prov?" · provisional":""}</th><th class="hc">Supervisor comments</th><th>Gap (self − final)</th></tr></thead><tbody>${rows}</tbody></table></div>
+  <div class="as-sumwrap"><table class="as-sum"><thead><tr><th>Summary</th><th class="hs">Self</th>${sl.map(([u])=>`<th class="hc">${esc(short(u))}</th>`).join("")}<th class="hf">Final${prov?" (provisional)":""}</th></tr></thead><tbody>
+   ${sumRow("Criteria rated (of 10)",sS.count,sSup.map(x=>x.count),fF.count)}
+   ${sumRow("Total score (out of 60)",tt(sS.total),sSup.map(x=>tt(x.total)),tt(fF.total))}
+   ${sumRow("Average score (out of 6)",f2(sS.avg),sSup.map(x=>f2(x.avg)),f2(fF.avg))}
+   ${sumRow("Percentage",pc(sS.pct),sSup.map(x=>pc(x.pct)),pc(fF.pct))}
+   ${sumRow("Rating band",esc(sS.band),sSup.map(x=>esc(x.band)),esc(fF.band))}
+   <tr><td>Criteria to discuss (self 2+ above final)</td><td class="c hi2" colspan="${sl.length+2}">${disc}</td></tr></tbody></table>
+   <p class="hint">The final rating is the average of both supervisors' scores; the self-rating is for discussion. Bands are on the Rubric tab.${prov?` Provisional: ${nsigned} of ${sl.length} supervisors have finalised.`:""}</p></div>
+  <div class="as-bar b">Part B: Employee section</div>${box(d.b,ASM.partB,"b",P.emp,"b")}
+  <div class="as-bar c">Part C: Supervisor section</div>${cby}${box(d.c,ASM.partC,"c",P.c,"c")}
   <div class="as-bar a">Sign-off</div>
-  <div class="as-sign"><div><b>Employee</b><div class="ro">${d.empSigned?"Submitted "+ts(d.empSigned):"Not submitted"}</div></div><div><b>Supervisor</b><div class="ro">${d.supSigned?"Finalised "+ts(d.supSigned):"Not finalised"}</div></div></div>
+  <div class="as-sign" style="grid-template-columns:repeat(${sl.length+1},1fr)"><div><b>Employee</b><div class="ro">${d.empSigned?"Submitted "+ts(d.empSigned):"Not submitted"}</div></div>${sl.map(([u])=>`<div><b>${esc(nm(u))}</b><div class="ro">${supSigned(d,u)?"Finalised "+ts(d.sups[u].signed):"Not finalised"}</div></div>`).join("")}</div>
   <div class="err" id="aerr"></div><div class="as-actions bar">${acts}</div></div>`;
 }
 function rubricView(){
@@ -722,34 +835,145 @@ function rubricView(){
 }
 </script>
 <script>
-/* ===== Supervisor views ===== */
+/* ===== Supervisor and superadmin views ===== */
 function tabsHtml(list,cur){NAV=list.map(([k,l,n])=>`<button class="nav-item" role="tab" aria-selected="${k===cur}" data-act="tab" data-k="${k}"><span>${l}</span>${n===undefined||n===0&&k!=="tasks"?"":`<span class="n">${n}</span>`}</button>`).join("");return ""}
 const pendingReqs=()=>db.requests.filter(r=>r.proposal==="pending");
+const awaitingReview=()=>db.items.filter(i=>i.status==="submitted");
+const ago=t=>{const m=Math.max(0,Math.round((Date.now()-t)/6e4));if(m<60)return m+" min";const h=Math.round(m/60);if(h<48)return h+" h";return Math.round(h/24)+" days"};
+const monthsBack=n=>{const out=[];let d=new Date(),y=d.getFullYear(),m=d.getMonth();for(let i=0;i<n;i++){out.push(y+"-"+String(m+1).padStart(2,"0"));m--;if(m<0){m=11;y--}}return out};
+const ymd=ms=>{const d=new Date(ms);return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0")};
+const dayHead=ms=>new Date(ms).toLocaleDateString([],{weekday:"long",day:"numeric",month:"long",year:"numeric"});
+const tm=ms=>new Date(ms).toLocaleTimeString([],{hour:"numeric",minute:"2-digit"});
+function binCount(){return db.bin.tasks.length+db.bin.requests.length+db.bin.assess.length}
+function pendCount(){return pendingReqs().length+awaitingReview().length}
+function supTabs(k){
+  if(isAdmin()){
+    const l=[["pending","Pending",pendCount()],["tasks","Tasks",db.tasks.length],["requests","Requests",pendingReqs().length],["members","Team",members().length]];
+    if(isMem()){l.push(["mywork","My work"],["myasm","My assessment"])}
+    l.push(["history","Task history"],["activity","Activity"],["bin","Bin",binCount()],["rubric","Rubric"]);
+    return tabsHtml(l,k);
+  }
+  return tabsHtml([["tasks","Tasks",db.tasks.length],["requests","Requests",pendingReqs().length],["members","Team",members().length],["rubric","Rubric"]],k);
+}
 function supView(){
-  const now=Date.now();
-  const k=["tasks","requests","members","rubric"].includes(S.tab)?S.tab:"tasks";
-  const tabs=tabsHtml([["tasks","Tasks",db.tasks.length],["requests","Requests",pendingReqs().length],["members","Members",members().length],["rubric","Rubric"]],k);
+  const now=Date.now(),admin=isAdmin();
+  const ok=admin?["pending","tasks","requests","members","mywork","myasm","history","activity","bin","rubric"]:["tasks","requests","members","rubric"];
+  const k=ok.includes(S.tab)?S.tab:(admin?"pending":"tasks");
+  const tabs=supTabs(k);
   if(k==="rubric")return tabs+rubricView();
+  if(k==="pending")return tabs+pendingView();
+  if(k==="history")return tabs+historyView();
+  if(k==="activity")return tabs+activityView();
+  if(k==="bin")return tabs+binView();
+  if(k==="myasm")return tabs+asmView(S.user);
+  if(k==="mywork"){
+    const mine=db.items.filter(t=>t.assignee===S.user).sort((a,b)=>a.deadlineAt-b.deadlineAt);
+    return tabs+summaryTiles(memberScores(mine,now))+`<h2 class="sec">My tasks</h2><div class="list">${mine.length?mine.map(itemRow).join(""):'<div class="empty">No tasks assigned to you.</div>'}</div><h2 class="sec">My scores</h2>${scoreTable(mine)}`;
+  }
   if(k==="members"){
     if(S.member){
       const its=db.items.filter(t=>t.assignee===S.member).sort((a,b)=>a.deadlineAt-b.deadlineAt);
       const sub=`<div class="subtabs"><button data-act="msub" data-k="tasks" aria-pressed="${S.msub!=="asm"}">Tasks and scores</button><button data-act="msub" data-k="asm" aria-pressed="${S.msub==="asm"}">Monthly assessment</button></div>`;
-      if(S.msub==="asm")return tabs+`<button class="back" data-act="backm">Back to members</button>`+sub+asmView(S.member);
-      return tabs+`<button class="back" data-act="backm">Back to members</button>`+sub+summaryTiles(memberScores(its,now))+
-        `<h2 class="sec">Tasks</h2><div class="list">${its.length?its.map(itemRow).join(""):'<div class="empty">No tasks assigned.</div>'}</div><h2 class="sec">Scores</h2>${scoreTable(its)}`;
+      const back=`<button class="back" data-act="backm">Back to team</button>`;
+      if(S.msub==="asm")return tabs+back+sub+asmView(S.member);
+      const pw=admin?`<h2 class="sec">Account</h2><div class="box"><h3>Reset password</h3><p class="hint" style="margin:0">Staff ID (username): <b>${esc(S.member)}</b>. The new password works immediately. ${esc(short(S.member))} is not asked to change it.</p>
+        <div class="two"><label for="npw">New password<input id="npw" type="text" autocomplete="off"></label><span></span></div><div class="err" id="pwerr"></div><button class="btn" data-act="setpw" data-k="${esc(S.member)}">Set password</button></div>`:"";
+      return tabs+back+sub+summaryTiles(memberScores(its,now))+
+        `<h2 class="sec">Tasks</h2><div class="list">${its.length?its.map(itemRow).join(""):'<div class="empty">No tasks assigned.</div>'}</div><h2 class="sec">Scores</h2>${scoreTable(its)}`+pw;
     }
-    return tabs+`<div class="cards">`+members().map(([m,u])=>{
-      const its=db.items.filter(t=>t.assignee===m);
+    const cm=curMonth();
+    return tabs+`<p class="hint" style="margin-top:0">Scores are the priority-weighted task score and completion. Assessment shows ${monthLabel(cm)}: the final average (both supervisors) and its status.</p><div class="tblwrap"><table class="team"><thead><tr><th>Member</th><th>Designation</th><th>In progress</th><th>Late</th><th>Done</th><th>Overall</th><th>Task score</th><th>Completion</th><th>Assessment ${esc(monthLabel(cm))}</th></tr></thead><tbody>`+members().map(([m,u])=>{
+      const its=db.items.filter(t=>t.assignee===m),sc=memberScores(its,now);
       const prog=its.filter(t=>!isAccepted(t)&&!isLate(t,now)).length,late=its.filter(t=>isLate(t,now)).length,done=its.filter(isAccepted).length;
-      return `<button class="card" data-act="member" data-k="${m}"><div class="who-line">${av(m)}<h3>${esc(u.name)}</h3></div><div class="counts"><span><b>${prog}</b>In progress</span><span><b>${late}</b>Late</span><span><b>${done}</b>Completed</span></div><div class="asline">Assessment ${monthLabel(curMonth())}: ${asmStatus(asmFor(m,curMonth())).l}</div></button>`}).join("")+`</div>`;
+      const a=asmFor(m,cm),as=asmStatus(a),fa=a?asmSummary(finalScores(a.sups)):null;
+      return `<tr class="clk" data-act="member" data-k="${m}" tabindex="0"><td><span class="who-line">${av(m)}<b>${esc(u.name)}</b></span></td><td class="hint">${esc(u.designation)}</td><td class="c">${prog}</td><td class="c${late?" bad":""}">${late}</td><td class="c">${done}</td><td class="c"><b>${f1(sc.overall)}</b></td><td class="c">${f1(sc.taskAvg)}</td><td class="c">${sc.rate===null?"n/a":Math.round(sc.rate)+"%"}</td><td><span class="pill ${as.c}">${as.l}</span>${fa&&fa.avg!==null?` <span class="hint">${fa.avg.toFixed(1)} avg</span>`:""}</td></tr>`}).join("")+`</tbody></table></div>`;
   }
   if(k==="requests"){
     const pend=pendingReqs(),dec=db.requests.filter(r=>r.proposal==="declined");
-    return tabs+`<h2 class="sec">Awaiting your decision</h2><div class="list">${pend.length?pend.map(r=>requestRow(r,true)).join(""):'<div class="empty">No pending requests. Tasks that members suggest will appear here.</div>'}</div>`+
+    return tabs+`<h2 class="sec">Awaiting a decision</h2><div class="list">${pend.length?pend.map(r=>requestRow(r,true)).join(""):'<div class="empty">No pending requests. Tasks that members suggest will appear here.</div>'}</div>`+
       (dec.length?`<h2 class="sec">Declined</h2><div class="list">${dec.map(r=>requestRow(r,true)).join("")}</div>`:"");
   }
   const ts=[...db.tasks].sort((a,b)=>Math.min(...a.items.map(i=>i.deadlineAt),Infinity)-Math.min(...b.items.map(i=>i.deadlineAt),Infinity));
   return tabs+`<div class="bar"><button class="btn primary" data-act="new">New task</button></div><div class="list">${ts.length?ts.map(taskRow).join(""):'<div class="empty">No tasks yet. Create the first task and assign it to one or more members.</div>'}</div>`;
+}
+/* Pending: everything waiting on someone, grouped by who has to act */
+function pendRow(it){
+  const s=stateOf(it,Date.now());
+  const wait=it.status==="submitted"?`Waiting ${ago(it.submittedAt)}`:`Due ${fmtDue(it)}`;
+  return `<button class="row" data-act="open" data-id="${it.taskId}"><span class="stripe ${it.priority}"></span>
+  <span><span class="t">${esc(it.title)}</span><span class="meta"><span>${av(it.assignee)}${esc(nm(it.assignee))}</span><span>${wait}</span>${it.team.length?`<span>With ${esc(it.team.join(", "))}</span>`:""}</span></span><span class="pill ${s.c}">${s.l}</span></button>`;
+}
+function asmCell(a,u){
+  if(u==="emp"){if(a&&a.empSigned)return `<span class="pill done">Submitted</span>`;return a&&Object.keys(a.self).length?`<span class="pill rev">Draft</span>`:`<span class="pill">Not started</span>`}
+  if(u==="c"){return a&&a.c.some(x=>x.trim())?`<span class="pill done">Written</span>`:`<span class="pill">Missing</span>`}
+  if(supSigned(a,u))return `<span class="pill done">Finalised</span>`;
+  return a&&a.sups[u]&&Object.keys(a.sups[u].scores).length?`<span class="pill rev">Draft</span>`:`<span class="pill">Not started</span>`;
+}
+function pendingView(){
+  const now=Date.now(),sl=sups(),pm=S.pmonth||curMonth();S.pmonth=pm;
+  const reqs=pendingReqs(),subs=awaitingReview().sort((a,b)=>a.submittedAt-b.submittedAt);
+  const open=db.items.filter(i=>(i.status==="in_progress"||i.status==="revision")).sort((a,b)=>a.deadlineAt-b.deadlineAt);
+  const lateOpen=open.filter(i=>isLate(i,now)),revs=open.filter(i=>i.status==="revision"&&!isLate(i,now));
+  const ml=members();
+  const need=(fn)=>ml.filter(([m])=>!fn(asmFor(m,pm)));
+  const noSelf=need(a=>a&&a.empSigned),noC=need(a=>a&&a.c.some(x=>x.trim()));
+  const noSup=Object.fromEntries(sl.map(([u])=>[u,need(a=>supSigned(a,u))]));
+  const tile=(k,n,s)=>`<div class="tile"><div class="k">${k}</div><div class="v">${n}</div><div class="s">${s}</div></div>`;
+  return `<h2 class="sec" style="margin-top:0">Waiting for a supervisor to act</h2>
+  <div class="sum">${tile("Task requests",reqs.length,"Waiting for a decision")}${tile("Submissions",subs.length,"Waiting for review")}</div>
+  ${reqs.length||subs.length?`<div class="list">${reqs.map(r=>requestRow(r,true)).join("")}${subs.map(pendRow).join("")}</div>`:'<div class="empty">Nothing is waiting on a supervisor. New requests and submissions show here.</div>'}
+  <h2 class="sec">Waiting for the team member</h2>
+  ${lateOpen.length||revs.length?`<div class="list">${lateOpen.map(pendRow).join("")}${revs.map(pendRow).join("")}</div>`:'<div class="empty">No late or returned tasks.</div>'}
+  <h2 class="sec">Monthly assessments</h2>
+  <div class="bar"><label class="as-month">Month<select id="pmonth">${monthsBack(12).map(m=>`<option value="${m}"${m===pm?" selected":""}>${monthLabel(m)}</option>`).join("")}</select></label></div>
+  <div class="sum">${tile("Self-assessments",noSelf.length,"Not yet submitted")}${sl.map(([u])=>tile(esc(short(u))+"'s ratings",noSup[u].length,"Not yet finalised")).join("")}${tile("Supervisor feedback",noC.length,"Part C not written")}</div>
+  <div class="tblwrap"><table class="team"><thead><tr><th>Member</th><th>Self</th>${sl.map(([u])=>`<th>${esc(short(u))}</th>`).join("")}<th>Feedback</th><th>Status</th></tr></thead><tbody>`+ml.map(([m,u])=>{
+    const a=asmFor(m,pm),st=asmStatus(a);
+    return `<tr class="clk" data-act="pasm" data-k="${m}" tabindex="0"><td><span class="who-line">${av(m)}<b>${esc(u.name)}</b></span></td><td>${asmCell(a,"emp")}</td>${sl.map(([x])=>`<td>${asmCell(a,x)}</td>`).join("")}<td>${asmCell(a,"c")}</td><td><span class="pill ${st.c}">${st.l}</span></td></tr>`}).join("")+`</tbody></table></div>`;
+}
+/* Task history: lifecycle of one task, from the activity log */
+const taskLog=id=>db.activity.filter(a=>a.taskId===id).sort((a,b)=>a.id-b.id);
+function logLines(list){
+  if(!list.length)return `<div class="empty">No recorded events yet. History is recorded from the moment migration 005 was applied.</div>`;
+  return `<div class="tl">`+list.map(a=>`<div class="tle"><span class="tld">${fmtDT(a.at)}</span><span class="tla">${esc(a.actor)}</span><span class="tls">${esc(a.summary)}</span></div>`).join("")+`</div>`;
+}
+function historyView(){
+  if(S.hist){
+    const t=db.allTasks.find(x=>x.id===S.hist);
+    if(!t){S.hist=null;return historyView()}
+    const rows=t.items.map(it=>{const s=stateOf(it,Date.now());return `<tr><td>${av(it.assignee)} ${esc(nm(it.assignee))}</td><td><span class="pill ${s.c}">${s.l}</span></td><td>${fmtDT(it.startAt)}</td><td>${it.origDeadlineAt?fmtDue({unit:it.unit,deadlineAt:it.origDeadlineAt}):""}</td><td>${fmtDue(it)}</td><td class="c">${it.revisions}</td><td class="c">${isAccepted(it)?f1(taskScore(it,Date.now())):"n/a"}</td></tr>`}).join("");
+    return `<button class="back" data-act="backh">Back to task history</button><div class="bar"><h2 style="margin:0">${esc(t.title)}</h2>${t.deletedAt?'<span class="pill late">In the bin</span>':`<button class="btn sm" data-act="open" data-id="${t.id}">Open task</button>`}</div>
+    <p class="hint" style="margin-top:0">${prioLabel(t.priority)} · ${timeText(t)} · ${t.proposedBy?"Requested by "+esc(nm(t.proposedBy))+" · ":""}${t.createdBy?"Approved by "+esc(nm(t.createdBy)):""}</p>
+    <div class="tblwrap"><table><thead><tr><th>Person</th><th>Now</th><th>Assigned</th><th>Original deadline</th><th>Current deadline</th><th>Revisions</th><th>Task score</th></tr></thead><tbody>${rows}</tbody></table></div>
+    <h2 class="sec">Timeline</h2>${logLines(taskLog(t.id))}`;
+  }
+  const q=S.hq.trim().toLowerCase();
+  const list=[...db.allTasks].filter(t=>!q||t.title.toLowerCase().includes(q)||t.items.some(i=>nm(i.assignee).toLowerCase().includes(q))).sort((a,b)=>b.createdAt-a.createdAt);
+  return `<div class="bar"><label class="grow">Search by task or person<input id="hq" type="search" value="${esc(S.hq)}" placeholder="Task title or name"></label></div>
+  <div class="list">${list.length?list.map(t=>{const ev=db.activity.filter(a=>a.taskId===t.id).length;
+    return `<button class="row" data-act="hist" data-id="${t.id}"><span class="stripe ${t.priority}"></span><span><span class="t">${esc(t.title)}</span><span class="meta"><span class="avs">${t.items.map(i=>av(i.assignee)).join("")}${esc(t.items.map(i=>nm(i.assignee)).join(", "))}</span><span>Created ${fmtD(t.createdAt)}</span><span>${ev} events</span></span></span><span class="pill ${t.deletedAt?"late":taskState(t,Date.now()).c}">${t.deletedAt?"In the bin":taskState(t,Date.now()).l}</span></button>`}).join(""):'<div class="empty">No tasks found.</div>'}</div>`;
+}
+const ACT_GROUPS={all:"Everything",task:"Tasks",asm:"Assessments",admin:"Superadmin actions"};
+const actGroup=a=>a.action.startsWith("assessment")?"asm":(["task_deleted","task_restored","task_reset","task_purged","password_reset","assessment_deleted","assessment_restored","assessment_purged"].includes(a.action)?"admin":"task");
+function activityView(){
+  const q=S.aq.trim().toLowerCase();
+  const list=db.activity.filter(a=>(S.af==='all'||actGroup(a)===S.af)&&(!q||(a.summary+' '+a.actor).toLowerCase().includes(q)));
+  const shown=list.slice(0,300);let out="",day="";
+  shown.forEach(a=>{const d=ymd(a.at);if(d!==day){day=d;out+=`<div class="tlday">${dayHead(a.at)}</div>`}
+    out+=`<div class="tle"><span class="tld">${tm(a.at)}</span><span class="tla">${esc(a.actor)}</span><span class="tls">${esc(a.summary)}</span></div>`});
+  return `<div class="bar"><div class="subtabs" style="margin:0">${Object.entries(ACT_GROUPS).map(([k,l])=>`<button data-act="af" data-k="${k}" aria-pressed="${S.af===k}">${l}</button>`).join("")}</div>
+  <label class="grow">Search<input id="aq" type="search" value="${esc(S.aq)}" placeholder="Name or words in the entry, then press Enter"></label></div>
+  <p class="hint" style="margin-top:0">${list.length} entries${list.length>300?", showing the newest 300":""}. Written by the database, so entries cannot be edited or removed from the app.</p>
+  ${shown.length?`<div class="tl">${out}</div>`:'<div class="empty">No activity recorded yet.</div>'}`;
+}
+function binView(){
+  const b=db.bin,none=!binCount();
+  const row=(t,kind)=>`<div class="row static"><span class="stripe ${t.priority||""}"></span><span><span class="t">${esc(kind==="a"?monthLabel(t.month)+" assessment of "+nm(t.employee):t.title)}</span><span class="meta"><span>${kind==="t"?"Task":kind==="r"?"Request":"Assessment"}</span><span>Deleted ${fmtD(t.deletedAt)}${t.deletedBy?" by "+esc(nm(t.deletedBy)):""}</span></span></span>
+  <span class="bin-act"><button class="btn sm" data-act="restore" data-k="${kind}" data-id="${t.id}">Restore</button><button class="btn sm danger" data-act="purge" data-k="${kind}" data-id="${t.id}">Delete forever</button></span></div>`;
+  return `<p class="hint" style="margin-top:0">Deleted items stay here until you delete them forever. Only you can see this tab. Restoring puts the item back exactly as it was.</p>`+(none?'<div class="empty">The bin is empty.</div>':
+    (b.tasks.length?`<h2 class="sec">Tasks</h2><div class="list">${b.tasks.map(t=>row(t,"t")).join("")}</div>`:"")+
+    (b.requests.length?`<h2 class="sec">Requests</h2><div class="list">${b.requests.map(t=>row(t,"r")).join("")}</div>`:"")+
+    (b.assess.length?`<h2 class="sec">Assessments</h2><div class="list">${b.assess.map(t=>row(t,"a")).join("")}</div>`:""));
 }
 /* ===== Member views ===== */
 function memView(){
@@ -761,21 +985,22 @@ function memView(){
   const list=(a,msg)=>`<div class="list">${a.length?a.sort((x,y)=>x.deadlineAt-y.deadlineAt).map(itemRow).join(""):`<div class="empty">${msg}</div>`}</div>`;
   if(k==="asm")return tabs+asmView(S.user);
   if(k==="rubric")return tabs+rubricView();
-  if(k==="current")return tabs+bar+list(cur,"No tasks in progress. Use Request a task to suggest work to your supervisor.");
+  if(k==="current")return tabs+bar+list(cur,"No tasks in progress. Use Request a task to suggest work to your supervisors.");
   if(k==="late")return tabs+list(late,"No late tasks.");
-  if(k==="completed")return tabs+list(done,"Completed tasks will appear here after your supervisor accepts them.");
-  if(k==="myreq")return tabs+bar+`<div class="list">${db.requests.length?db.requests.map(r=>requestRow(r,false)).join(""):'<div class="empty">You have not requested any tasks. Requests go to your supervisor, who assigns them to you once approved.</div>'}</div>`;
+  if(k==="completed")return tabs+list(done,"Completed tasks will appear here after a supervisor accepts them.");
+  if(k==="myreq")return tabs+bar+`<div class="list">${db.requests.length?db.requests.map(r=>requestRow(r,false)).join(""):'<div class="empty">You have not requested any tasks. Requests go to your supervisors, who assign them to you once approved.</div>'}</div>`;
   return tabs+summaryTiles(memberScores(mine,now))+scoreTable(mine);
 }
 /* ===== Drawer ===== */
-function likertHtml(id){
-  return CFG.criteria.map(([k,l])=>`<div class="likert"><div class="lab">${l}</div><div class="opts">`+[1,2,3,4,5,6].map(n=>`<label title="${CFG.likert[n-1]}"><input type="radio" name="r_${k}_${id}" value="${n}"><span>${n}</span></label>`).join("")+`</div></div>`).join("")+`<div class="hint">1 = very poor, 6 = excellent</div>`;
+function likertHtml(id,pre){
+  return CFG.criteria.map(([k,l])=>`<div class="likert"><div class="lab">${l}</div><div class="opts">`+[1,2,3,4,5,6].map(n=>`<label title="${CFG.likert[n-1]}"><input type="radio" name="r_${k}_${id}" value="${n}"${pre&&pre[k]===n?" checked":""}><span>${n}</span></label>`).join("")+`</div></div>`).join("")+`<div class="hint">1 = very poor, 6 = excellent</div>`;
 }
+const toLocalInput=ms=>{const d=new Date(ms-new Date(ms).getTimezoneOffset()*6e4);return d.toISOString().slice(0,16)};
 function extOptions(t){return (isHourly(t)?["hours","days"]:["days","weeks","months"]).map(u=>`<option>${u}</option>`).join("")}
 const unitOpts=sel=>["hours","days","weeks","months"].map(u=>`<option${u===sel?" selected":""}>${u}</option>`).join("");
 const head=(title,pill)=>`<div style="display:flex;justify-content:space-between;align-items:start;gap:10px"><div><h2>${esc(title)}</h2>${pill||""}</div><button class="btn sm" data-act="close">Close</button></div>`;
 function assigneeBoxes(checked){
-  return `<fieldset class="pick"><legend>Assign to (one or more)</legend>${members().map(([k,u])=>`<label class="sw"><input type="checkbox" name="as" value="${k}"${checked.includes(k)?" checked":""}> ${esc(u.name)}</label>`).join("")}</fieldset>`;
+  return `<fieldset class="pick many"><legend>Assign to (one or more)</legend>${members().map(([k,u])=>`<label class="sw"><input type="checkbox" name="as" value="${k}"${checked.includes(k)?" checked":""}> ${esc(u.name)}</label>`).join("")}</fieldset>`;
 }
 function drawerView(){
   const dr=S.drawer;
@@ -800,12 +1025,12 @@ function newTaskForm(){
 }
 function requestForm(){
   return head("Request a task")+`<form id="reqForm" style="display:grid;gap:12px">
-  <p class="hint" style="margin:0">Describe the work you want to take on. Your supervisor decides the priority and whether to approve it. Approved tasks are assigned to you.</p>
+  <p class="hint" style="margin:0">Describe the work you want to take on. A supervisor decides the priority and whether to approve it. Approved tasks are assigned to you.</p>
   <label for="rt">Title<input id="rt" type="text" required></label>
   <label for="rd">Description<textarea id="rd"></textarea></label>
   <div class="two"><label for="rn">Time needed<input id="rn" type="number" min="1" step="1" value="5" required></label>
   <label for="ru2">Unit<select id="ru2">${unitOpts("days")}</select></label></div>
-  <div class="err" id="rqerr"></div><button class="btn primary" type="submit">Send to supervisor</button></form>`;
+  <div class="err" id="rqerr"></div><button class="btn primary" type="submit">Send to supervisors</button></form>`;
 }
 function proposalDetail(t){
   const sup=isSup(),declined=t.proposal==="declined";
@@ -813,7 +1038,8 @@ function proposalDetail(t){
   let h=head(t.title,pill)+`<p style="margin:0">${esc(t.desc)||'<span class="hint">No description.</span>'}</p>
   <dl class="kv"><dt>Requested by</dt><dd>${esc(nm(t.proposedBy))}</dd><dt>Suggested time</dt><dd>${timeText(t)}</dd></dl>`;
   if(declined)h+=`<div class="msg"><b>Supervisor:</b> ${esc(t.declineReason)||"No reason given."}</div>`;
-  if(sup&&!declined){
+  if(isAdmin()&&declined)h+=`<div class="box"><h3>Override</h3><p class="hint" style="margin:0">You can approve this request below, or put it back to pending so a supervisor decides again.</p><button class="btn" data-act="reopenreq" data-id="${t.id}">Put back to pending</button></div>`;
+  if(sup&&(!declined||isAdmin())){
     h+=`<form id="apprForm" data-id="${t.id}" style="display:grid;gap:12px" class="box"><h3>Approve and assign</h3>
     <div class="two"><label for="ap">Priority<select id="ap">${Object.keys(CFG.priority).map(p=>`<option value="${p}"${p==="medium"?" selected":""}>${prioLabel(p)}</option>`).join("")}</select></label>
     <label for="an">Time allowed<input id="an" type="number" min="1" step="1" value="${t.amount}" required></label></div>
@@ -821,13 +1047,33 @@ function proposalDetail(t){
     ${assigneeBoxes([t.proposedBy])}
     <label class="sw" for="aq"><input id="aq" type="checkbox"> Score quality on this task</label>
     <div class="err" id="aerr"></div><button class="btn primary" type="submit">Approve and assign</button></form>
-    <div class="box"><h3>Decline</h3><label for="dr">Reason for the member<textarea id="dr"></textarea></label><div class="err" id="derr"></div><button class="btn danger" data-act="decline" data-id="${t.id}">Decline request</button></div>`;
+    ${declined?"":`<div class="box"><h3>Decline</h3><label for="dr">Reason for the member<textarea id="dr"></textarea></label><div class="err" id="derr"></div><button class="btn danger" data-act="decline" data-id="${t.id}">Decline request</button></div>`}`;
+    if(isAdmin())h+=`<div class="box"><h3>Delete</h3><p class="hint" style="margin:0">Moves the request to the bin. You can restore it later.</p><button class="btn danger" data-act="bintask" data-id="${t.id}">Move to bin</button></div>`;
   }else if(!sup&&!declined){
-    h+=`<div class="box"><h3>Waiting for your supervisor</h3><p class="hint" style="margin:0">You will see this task under Current once it is approved.</p></div><button class="btn danger" data-act="withdraw" data-id="${t.id}">Withdraw request</button>`;
+    h+=`<div class="box"><h3>Waiting for a supervisor</h3><p class="hint" style="margin:0">You will see this task under Current once it is approved.</p></div><button class="btn danger" data-act="withdraw" data-id="${t.id}">Withdraw request</button>`;
   }else if(!sup&&declined){
     h+=`<button class="btn danger" data-act="withdraw" data-id="${t.id}">Remove from my list</button>`;
   }
   return h;
+}
+const submitBox=it=>`<div class="box"><h3>${it.status==="revision"?"Submit again":"Submit for review"}</h3><label for="sn_${it.id}">Note to supervisors (optional)<textarea id="sn_${it.id}"></textarea></label><button class="btn primary" data-act="submit" data-id="${it.id}">Submit for review</button></div>`;
+const STATUSES=[["in_progress","In progress"],["submitted","Awaiting review"],["revision","Revision requested"],["completed","Completed (full credit)"],["partial","Partially done (half credit)"]];
+function resultBox(it){
+  const id=it.id;
+  return `<div class="box adm"><h3>Change result and ratings</h3>
+  <label class="sw"><input type="radio" name="res_${id}" value="completed"${it.status==="completed"?" checked":""}> Fully completed</label>
+  <label class="sw"><input type="radio" name="res_${id}" value="partial"${it.status==="partial"?" checked":""}> Partially done (half credit)</label>
+  <label class="sw" for="qt_${id}"><input id="qt_${id}" data-qt="${id}" type="checkbox" ${it.qualityOn?"checked":""}> Score quality on this task</label>
+  <div id="qbox_${id}" style="display:${it.qualityOn?"grid":"none"};gap:10px">${likertHtml(id,it.ratings)}</div>
+  <div class="err" id="rerr_${id}"></div><button class="btn" data-act="accept" data-id="${id}">Save result</button></div>`;
+}
+function adminItemBox(it){
+  const id=it.id;
+  return `<div class="box adm"><h3>Superadmin: edit ${esc(nm(it.assignee))}'s task</h3>
+  <div class="two"><label for="ed_${id}">Deadline<input id="ed_${id}" type="datetime-local" value="${toLocalInput(it.deadlineAt)}"></label>
+  <label for="es_${id}">Status<select id="es_${id}">${STATUSES.map(([v,l])=>`<option value="${v}"${it.status===v?" selected":""}>${l}</option>`).join("")}</select></label></div>
+  <p class="hint" style="margin:0">Original deadline: ${it.origDeadlineAt?fmtDT(it.origDeadlineAt):"not recorded"}. Changing the status here does not ask for ratings; use Change result for accepted work.</p>
+  <div class="err" id="ierr_${id}"></div><div class="bar" style="margin:0"><button class="btn" data-act="saveitem" data-id="${id}">Save changes</button><button class="btn danger" data-act="rmassignee" data-id="${id}">Remove ${esc(short(it.assignee))} from this task</button></div></div>`;
 }
 function itemSection(t,it,sup,showName){
   const now=Date.now(),s=stateOf(it,now),id=it.id;
@@ -839,7 +1085,9 @@ function itemSection(t,it,sup,showName){
   if(isAccepted(it)){
     h+=`<div class="box"><h3>Scores</h3><dl class="kv"><dt>Result</dt><dd>${it.status==="completed"?"Fully completed (full credit)":"Partially done (half credit)"}</dd><dt>Timeliness</dt><dd>${timeliness(it,now)} of 6</dd><dt>Quality</dt><dd>${it.qualityOn&&it.ratings?f1(qualityAvg(it))+" of 6":"Not scored"}</dd><dt>Task score</dt><dd><b>${f1(taskScore(it,now))} of 6</b></dd></dl>`;
     if(it.qualityOn&&it.ratings)h+=`<dl class="kv">`+CFG.criteria.map(([k,l])=>`<dt>${l}</dt><dd>${it.ratings[k]} · ${CFG.likert[it.ratings[k]-1]}</dd>`).join("")+`</dl>`;
-    return h+`</div></section>`;
+    h+=`</div>`;
+    if(isAdmin())h+=resultBox(it)+adminItemBox(it);
+    return h+`</section>`;
   }
   if(sup){
     if(it.status==="submitted")h+=`<div class="box"><h3>Review submission</h3>
@@ -854,19 +1102,40 @@ function itemSection(t,it,sup,showName){
     else h+=`<div class="box"><h3>Settings for ${esc(nm(it.assignee))}</h3><label class="sw" for="qs_${id}"><input id="qs_${id}" type="checkbox" data-act="qtoggle" data-id="${id}" ${it.qualityOn?"checked":""}> Score quality on this task</label>
       <div class="two"><label for="ea_${id}">Extend deadline by<input id="ea_${id}" type="number" min="1" step="1" value="1"></label><label for="eu_${id}">Unit<select id="eu_${id}">${extOptions(it)}</select></label></div>
       <button class="btn" data-act="extend" data-id="${id}">Extend deadline</button></div>`;
+    if(isAdmin())h+=adminItemBox(it);
+    if(it.assignee===S.user&&(it.status==="in_progress"||it.status==="revision"))h+=submitBox(it);
   }else if(it.status==="in_progress"||it.status==="revision"){
-    h+=`<div class="box"><h3>${it.status==="revision"?"Submit again":"Submit for review"}</h3><label for="sn_${id}">Note to supervisor (optional)<textarea id="sn_${id}"></textarea></label><button class="btn primary" data-act="submit" data-id="${id}">Submit for review</button></div>`;
-  }else h+=`<div class="box"><h3>Waiting for review</h3><p class="hint" style="margin:0">Your supervisor will accept the task or send it back with a message.</p></div>`;
+    h+=submitBox(it);
+  }else h+=`<div class="box"><h3>Waiting for review</h3><p class="hint" style="margin:0">A supervisor will accept the task or send it back with a message.</p></div>`;
   return h+`</section>`;
 }
 function taskDetail(t){
-  const sup=isSup(),now=Date.now();
+  const sup=isSup(),now=Date.now(),admin=isAdmin();
   const its=sup?t.items:t.items.filter(i=>i.assignee===S.user);
   const s=sup?taskState(t,now):(its[0]?stateOf(its[0],now):{l:"",c:""});
   const team=sup?"":(its[0]&&its[0].team.length?`<dt>Shared with</dt><dd>${esc(its[0].team.join(", "))}</dd>`:"");
   let h=head(t.title,`<span class="pill ${s.c}">${s.l}</span>`)+`<p style="margin:0">${esc(t.desc)||'<span class="hint">No description.</span>'}</p>
-  <dl class="kv">${sup?`<dt>Assigned to</dt><dd>${esc(t.items.map(i=>nm(i.assignee)).join(", "))}</dd>`:""}${team}<dt>Priority</dt><dd>${prioLabel(t.priority)} (weight)</dd><dt>Time allowed</dt><dd>${timeText(t)}</dd>${t.proposedBy?`<dt>Requested by</dt><dd>${esc(nm(t.proposedBy))}</dd>`:""}</dl>`;
+  <dl class="kv">${sup?`<dt>Assigned to</dt><dd>${esc(t.items.map(i=>nm(i.assignee)).join(", "))}</dd>`:""}${team}<dt>Priority</dt><dd>${prioLabel(t.priority)} (weight)</dd><dt>Time allowed</dt><dd>${timeText(t)}</dd>${t.proposedBy?`<dt>Requested by</dt><dd>${esc(nm(t.proposedBy))}</dd>`:""}${t.createdBy?`<dt>Created by</dt><dd>${esc(nm(t.createdBy))}</dd>`:""}</dl>`;
   its.forEach(it=>h+=itemSection(t,it,sup,sup&&its.length>1||sup));
+  if(admin){
+    const free=members().filter(([u])=>!t.items.some(i=>i.assignee===u));
+    h+=`<form id="editTask" data-id="${t.id}" class="box adm" style="display:grid;gap:12px"><h3>Superadmin: edit task details</h3>
+    <label for="et">Title<input id="et" type="text" value="${esc(t.title)}" required></label>
+    <label for="ed">Description<textarea id="ed">${esc(t.desc)}</textarea></label>
+    <div class="two"><label for="ep">Priority<select id="ep">${Object.keys(CFG.priority).map(p=>`<option value="${p}"${p===t.priority?" selected":""}>${prioLabel(p)}</option>`).join("")}</select></label>
+    <label for="en">Time allowed<input id="en" type="number" min="1" step="1" value="${t.amount}" required></label></div>
+    <label for="eu">Unit<select id="eu">${unitOpts(t.unit)}</select></label>
+    <p class="hint" style="margin:0">Changing the time allowed does not move anyone's deadline. Edit each person's deadline above.</p>
+    <div class="err" id="eterr"></div><button class="btn" type="submit">Save task details</button></form>`;
+    if(free.length)h+=`<div class="box adm"><h3>Superadmin: add a person</h3><div class="two"><label for="ap2">Person<select id="ap2">${free.map(([u,x])=>`<option value="${u}">${esc(x.name)}</option>`).join("")}</select></label>
+    <label class="sw" for="aq2" style="align-self:end"><input id="aq2" type="checkbox"> Score quality</label></div><div class="err" id="adderr"></div><button class="btn" data-act="addassignee" data-id="${t.id}">Add to this task</button></div>`;
+    const done=t.items.some(i=>i.status!=="in_progress"||i.revisions);
+    h+=`<div class="box adm"><h3>Superadmin: reset to a fresh state</h3><p class="hint" style="margin:0">Sets every person back to in progress and clears submissions, reviews, quality ratings, messages and extensions. ${done?"":"Nothing has happened on this task yet. "}The task keeps its original deadline unless you restart the clock.</p>
+    <label class="sw" for="rc_${t.id}"><input id="rc_${t.id}" type="checkbox"> Restart the clock (new deadline counted from now)</label>
+    <button class="btn danger" data-act="resettask" data-id="${t.id}">Reset task</button></div>
+    <div class="box adm"><h3>Superadmin: delete</h3><p class="hint" style="margin:0">Moves the task to the bin with everything on it. You can restore it from the Bin tab.</p><button class="btn danger" data-act="bintask" data-id="${t.id}">Move to bin</button></div>
+    <h3 style="margin:6px 0 0">History</h3>${logLines(taskLog(t.id))}`;
+  }
   return h;
 }
 </script>
@@ -921,15 +1190,38 @@ function doDecline(id){
   run(()=>api.decline(t,r),()=>pow("Request declined"));
 }
 function leave(){if(S.dirty){if(!confirm("You have unsaved changes. Leave without saving?"))return false;S.dirty=false}return true}
-function doAsmSave(final){
-  const d=S.draft,sup=isSup();
-  const sc=sup?d.sup:d.self;
-  if(final&&Object.keys(sc).length<10)return setErr("aerr","Rate all 10 criteria before "+(sup?"finalising.":"submitting."));
-  run(async()=>{if(sup)await api.saveSup(d,final);else await api.saveSelf(d,final);S.dirty=false},
-      ()=>pow(final?(sup?"Assessment finalised":"Submitted to your supervisor"):"Draft saved"));
+function doAsm(mode,u){
+  const d=S.draft,P=asmPerms(d),me=S.user,sl=sups(),o=d.orig;
+  const selfCh=snapSelf(d)!==o.self;
+  const colCh=Object.fromEntries(sl.map(([x])=>[x,snapSup(d,x)!==o.sup[x]]));
+  const pc={};d.c.forEach((v,i)=>{if(v!==o.c[i])pc["c"+(i+1)]=v});
+  const signEmp=mode==="sign"&&u==="emp",signSup=(mode==="sign"&&u!=="emp")?u:null;
+  if(signEmp&&Object.keys(d.self).length<10)return setErr("aerr","Rate all 10 criteria before submitting.");
+  if(signSup&&Object.keys(d.sups[signSup].scores).length<10)return setErr("aerr","Rate all 10 criteria before finalising.");
+  if(P.admin&&!selfCh&&!signEmp&&!signSup&&!Object.values(colCh).some(Boolean)&&!Object.keys(pc).length)return setErr("aerr","No changes to save.");
+  setErr("aerr","");
+  run(async()=>{
+    if(P.admin){
+      if(selfCh||signEmp)await api.saveSelf(d,signEmp);
+      let first=true,did=false;
+      for(const[x]of sl){if(colCh[x]||x===signSup){await api.saveSup(d,x,x===signSup,first?pc:null);first=false;did=true}}
+      if(!did&&Object.keys(pc).length)await api.saveSup(d,sl[0][0],false,pc);
+    }else if(!P.meSup)await api.saveSelf(d,signEmp);
+    else await api.saveSup(d,me,signSup===me,pc);
+    S.dirty=false;
+  },()=>pow(signEmp?"Submitted":signSup?"Rating finalised":"Saved"));
+}
+function doSaveItem(id){
+  const it=itemById(id),dl=new Date(val("ed_"+id)).getTime(),st=val("es_"+id);
+  if(!it||isNaN(dl))return setErr("ierr_"+id,"Enter a valid deadline.");
+  const upd={deadline_at:iso(dl),status:st};
+  if(st==="in_progress"||st==="revision"){upd.reviewed_at=null;upd.submitted_at=null}
+  if(st==="submitted"){upd.reviewed_at=null;if(!it.submittedAt)upd.submitted_at=iso(Date.now())}
+  if(st==="completed"||st==="partial"){upd.reviewed_at=iso(Date.now());if(!it.submittedAt)upd.submitted_at=iso(Date.now())}
+  run(()=>api.updateItem(id,upd),()=>pow("Saved"));
 }
 function enter(username){
-  S.user=username;S.err="";S.amonth=null;S.draft=null;S.dirty=false;S.msub="tasks";S.tab=CFG.users[username].role==="supervisor"?"tasks":"current";S.member=null;S.drawer=null;
+  S.user=username;S.err="";S.amonth=null;S.draft=null;S.dirty=false;S.msub="tasks";S.tab=CFG.users[username].role==="superadmin"?"pending":CFG.users[username].role==="supervisor"?"tasks":"current";S.hist=null;S.pmonth=null;S.member=null;S.drawer=null;
 }
 const reload=()=>api.loadAll().then(render).catch(()=>{});
 /* ===== Events ===== */
@@ -938,7 +1230,7 @@ $app.addEventListener("click",e=>{
   const a=el.dataset.act,id=el.dataset.id;
   if(el.tagName==="INPUT")return;
   if(a==="scrim"){if(e.target!==el)return;S.drawer=null;return render()}
-  if(a==="logout"){if(!leave())return;api.logout().finally(()=>{S.user=null;S.drawer=null;S.member=null;db.tasks=[];db.items=[];db.requests=[];db.assess=[];render()});return}
+  if(a==="logout"){if(!leave())return;api.logout().finally(()=>{S.user=null;S.drawer=null;S.member=null;db={tasks:[],items:[],requests:[],assess:[],allTasks:[],bin:{tasks:[],requests:[],assess:[]},activity:[]};render()});return}
   if(a==="refresh"){if(!leave())return;S.drawer=null;return reload()}
   if(a==="tab"){if(!leave())return;S.tab=el.dataset.k;S.member=null;S.msub="tasks";return render()}
   if(a==="open"){S.drawer={type:"task",id};return render()}
@@ -949,9 +1241,24 @@ $app.addEventListener("click",e=>{
   if(a==="member"){S.member=el.dataset.k;S.msub="tasks";return render()}
   if(a==="backm"){if(!leave())return;S.member=null;S.msub="tasks";return render()}
   if(a==="msub"){if(!leave())return;S.msub=el.dataset.k;return render()}
-  if(a==="asave")return doAsmSave(false);
-  if(a==="asubmit")return doAsmSave(true);
-  if(a==="areopen"){const d=S.draft;return run(()=>api.reopen(d,el.dataset.k),()=>pow("Reopened"))}
+  if(a==="asave")return doAsm("save");
+  if(a==="asign")return doAsm("sign",el.dataset.u);
+  if(a==="areopen"){const d=S.draft;return run(()=>api.reopen(d,el.dataset.k,el.dataset.u),()=>pow("Reopened"))}
+  if(a==="abin"){const d=S.draft;if(!d.exists||!confirm("Move this assessment to the bin? You can restore it from the Bin tab."))return;S.dirty=false;return run(()=>api.binAssess(d.id),()=>pow("Moved to the bin"))}
+  if(a==="pasm"){if(!leave())return;S.tab="members";S.member=el.dataset.k;S.msub="asm";S.amonth=S.pmonth;S.draft=null;return render()}
+  if(a==="hist"){S.hist=id;return render()}
+  if(a==="backh"){S.hist=null;return render()}
+  if(a==="af"){S.af=el.dataset.k;return render()}
+  if(a==="restore"){const k=el.dataset.k;return run(()=>k==="a"?api.restoreAssess(id):api.restoreTask(id),()=>pow("Restored"))}
+  if(a==="purge"){const k=el.dataset.k;if(!confirm("Delete this forever? This cannot be undone."))return;return run(()=>k==="a"?api.purgeAssess(id):api.purgeTask(id),()=>pow("Deleted forever"))}
+  if(a==="reopenreq")return run(()=>api.reopenRequest(id),()=>pow("Back to pending"));
+  if(a==="bintask"){if(!confirm("Move this to the bin? You can restore it from the Bin tab."))return;return run(()=>api.binTask(id),()=>pow("Moved to the bin"))}
+  if(a==="resettask"){const t=db.allTasks.find(x=>x.id===id);if(!t||!confirm("Reset this task to a fresh state? Submissions, reviews, ratings and messages will be cleared."))return;
+    const rc=document.getElementById("rc_"+id).checked;return run(()=>api.resetTask(id,rc,t.amount,t.unit),()=>pow("Task reset"))}
+  if(a==="rmassignee"){const it=itemById(id);if(!it||!confirm("Remove "+nm(it.assignee)+" from this task? Their submission and ratings for it will be deleted."))return;return run(()=>api.removeAssignee(id),()=>pow("Removed"))}
+  if(a==="saveitem")return doSaveItem(id);
+  if(a==="addassignee"){const t=db.tasks.find(x=>x.id===id),u=val("ap2");if(!t||!u)return setErr("adderr","Choose a person.");return run(()=>api.addAssignee(t,u,document.getElementById("aq2").checked),()=>pow("Person added"))}
+  if(a==="setpw"){const pw=val("npw");if(pw.length<6)return setErr("pwerr","Use at least 6 characters.");return run(()=>api.setPassword(el.dataset.k,pw),()=>pow("Password changed"))}
   if(a==="aprint")return window.print();
   if(a==="accept")return doAccept(id);
   if(a==="reject")return doReject(id);
@@ -962,13 +1269,18 @@ $app.addEventListener("click",e=>{
 });
 $app.addEventListener("change",e=>{
   const el=e.target;
+  if(el.id==="pmonth"){S.pmonth=el.value;return render()}
+  if(el.id==="hq"){S.hq=el.value;return render()}
+  if(el.id==="aq"){S.aq=el.value;return render()}
   if(el.id==="amonth"){if(!leave()){el.value=S.amonth;return}S.amonth=el.value;return render()}
-  if(el.dataset&&el.dataset.score){const d=S.draft,k=+el.dataset.k,m=el.dataset.score==="self"?d.self:d.sup;if(el.value==="")delete m[k];else m[k]=+el.value;S.dirty=true;return render()}
+  if(el.dataset&&el.dataset.score){const d=S.draft,k=+el.dataset.k,m=el.dataset.score==="self"?d.self:d.sups[el.dataset.u].scores;if(el.value==="")delete m[k];else m[k]=+el.value;S.dirty=true;return render()}
   if(el.dataset&&el.dataset.qt){const b=document.getElementById("qbox_"+el.dataset.qt);if(b)b.style.display=el.checked?"grid":"none"}
   if(el.dataset&&el.dataset.act==="qtoggle"){const id=el.dataset.id,on=el.checked;run(()=>api.setQuality(id,on))}
 });
 $app.addEventListener("input",e=>{
-  const el=e.target,f=el.dataset&&el.dataset.f;if(!f||!S.draft)return;
+  const el=e.target;if(!S.draft||!el.dataset)return;
+  if(el.dataset.sf){S.draft.sups[el.dataset.u][el.dataset.sf]=el.value;S.dirty=true;return}
+  const f=el.dataset.f;if(!f)return;
   if(el.dataset.i!==undefined)S.draft[f][+el.dataset.i]=el.value;else S.draft[f]=el.value;
   S.dirty=true;
 });
@@ -984,8 +1296,14 @@ $app.addEventListener("submit",async e=>{
   if(id==="newForm")doCreate();
   if(id==="reqForm")doPropose();
   if(id==="apprForm")doApprove(e.target.dataset.id);
+  if(id==="editTask"){
+    const tid=e.target.dataset.id,n=Math.round(+val("en")),title=val("et").trim();
+    if(!title||!(n>=1))return setErr("eterr","Enter a title and a time allowed of at least 1.");
+    run(()=>api.updateTask(tid,{title,description:val("ed").trim(),priority:val("ep"),amount:n,unit:val("eu")}),()=>pow("Task updated"));
+  }
 });
-document.addEventListener("keydown",e=>{if(e.key==="Escape"&&S.drawer){S.drawer=null;render()}});
+document.addEventListener("keydown",e=>{if(e.key==="Escape"&&S.drawer){S.drawer=null;render()}
+  if(e.key==="Enter"&&e.target.matches&&e.target.matches("tr.clk"))e.target.click()});
 document.addEventListener("visibilitychange",()=>{if(!document.hidden&&S.user&&!S.drawer&&!S.dirty)reload()});
 setInterval(()=>{if(S.user&&!S.drawer&&!S.dirty)reload()},60000);
 /* ===== Boot ===== */

@@ -5,6 +5,7 @@
 --   thor  / thor  (member)           thor@missionboard.local
 --   loki  / loki  (member)           loki@missionboard.local
 -- Run 001_schema_v1.1.sql first. Safe to run more than once.
+-- Only needed to get started. The real HRM accounts come from the local 006 seed, which removes these four.
 
 do $$
 declare
@@ -64,6 +65,7 @@ update auth.users set
   phone_change = coalesce(phone_change, ''),
   phone_change_token = coalesce(phone_change_token, ''),
   reauthentication_token = coalesce(reauthentication_token, ''),
-  email_confirmed_at = coalesce(email_confirmed_at, now()),
-  encrypted_password = crypt(split_part(email, '@', 1), gen_salt('bf'))
+  email_confirmed_at = coalesce(email_confirmed_at, now())
 where email like '%@missionboard.local';
+update auth.users set encrypted_password = crypt(split_part(email, '@', 1), gen_salt('bf'))
+where email in ('odin@missionboard.local','tony@missionboard.local','thor@missionboard.local','loki@missionboard.local');

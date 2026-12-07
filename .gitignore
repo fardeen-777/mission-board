@@ -3,3 +3,8 @@
 !.env.example
 node_modules/
 .DS_Store
+
+# Real staff IDs and passwords: never commit
+supabase/006_*
+*Logins*
+local-only/
