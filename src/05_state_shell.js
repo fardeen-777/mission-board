@@ -96,7 +96,7 @@ function scoreTable(items){
 }
 
 /* ===== Shell ===== */
-const TITLES={tasks:"Tasks",requests:"Approvals",members:"Team",pending:"Pending",history:"Task history",activity:"Activity",bin:"Rejected and deleted",responses:"Supervisor responses",mywork:"My work",myasm:"My assessment",current:"Current tasks",late:"Late tasks",completed:"Completed tasks",myreq:"My requests",score:"My scores",asm:"Monthly assessment",rubric:"Rubric",overview:"Overview",settings:"Settings"};
+const TITLES={tasks:"Tasks",requests:"Approvals",members:"Team",pending:"Pending",history:"Task history",activity:"Activity",bin:"Rejected and deleted",responses:"Supervisor responses",logins:"Logins",mywork:"My work",myasm:"My assessment",current:"Current tasks",late:"Late tasks",completed:"Completed tasks",myreq:"My requests",score:"My scores",asm:"Monthly assessment",rubric:"Rubric",overview:"Overview",settings:"Settings"};
 function render(){
   if(S.booting){$app.innerHTML=`<div class="login"><div class="login-card">${EMB}<h1>Performance Tracker</h1><p class="hint">Loading...</p></div></div>`;return}
   if(!S.user){$app.innerHTML=loginView();return}

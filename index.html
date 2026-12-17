@@ -880,7 +880,7 @@ function scoreTable(items){
 }
 
 /* ===== Shell ===== */
-const TITLES={tasks:"Tasks",requests:"Approvals",members:"Team",pending:"Pending",history:"Task history",activity:"Activity",bin:"Rejected and deleted",responses:"Supervisor responses",mywork:"My work",myasm:"My assessment",current:"Current tasks",late:"Late tasks",completed:"Completed tasks",myreq:"My requests",score:"My scores",asm:"Monthly assessment",rubric:"Rubric",overview:"Overview",settings:"Settings"};
+const TITLES={tasks:"Tasks",requests:"Approvals",members:"Team",pending:"Pending",history:"Task history",activity:"Activity",bin:"Rejected and deleted",responses:"Supervisor responses",logins:"Logins",mywork:"My work",myasm:"My assessment",current:"Current tasks",late:"Late tasks",completed:"Completed tasks",myreq:"My requests",score:"My scores",asm:"Monthly assessment",rubric:"Rubric",overview:"Overview",settings:"Settings"};
 function render(){
   if(S.booting){$app.innerHTML=`<div class="login"><div class="login-card">${EMB}<h1>Performance Tracker</h1><p class="hint">Loading...</p></div></div>`;return}
   if(!S.user){$app.innerHTML=loginView();return}
@@ -1176,14 +1176,14 @@ function supTabs(k){
   if(isAdmin()){
     const l=[["pending","Pending",pendCount()],["overview","Overview"],["tasks","Tasks",db.tasks.length],["requests","Approvals",pendingReqs().length],["members","Team",members().length]];
     if(isMem()&&ownTeam()){l.push(["mywork","My work"],["myasm","My assessment"])}
-    l.push(["history","Task history"],["activity","Activity"],["bin","Rejected and deleted",binCount()],["responses","Supervisor responses"],["rubric","Rubric"],["settings","Settings"]);
+    l.push(["history","Task history"],["activity","Activity"],["bin","Rejected and deleted",binCount()],["responses","Supervisor responses"],["logins","Logins"],["rubric","Rubric"],["settings","Settings"]);
     return tabsHtml(l,k);
   }
   return tabsHtml([["tasks","Tasks",db.tasks.length],["requests","Approvals",pendingReqs().length],["members","Team",members().length],["bin","Rejected and deleted",binCount()],["rubric","Rubric"]],k);
 }
 function supView(){
   const now=Date.now(),admin=isAdmin();
-  const ok=admin?["pending","overview","tasks","requests","members",...(ownTeam()?["mywork","myasm"]:[]),"history","activity","bin","responses","rubric","settings"]:["tasks","requests","members","bin","rubric"];
+  const ok=admin?["pending","overview","tasks","requests","members",...(ownTeam()?["mywork","myasm"]:[]),"history","activity","bin","responses","logins","rubric","settings"]:["tasks","requests","members","bin","rubric"];
   const k=ok.includes(S.tab)?S.tab:(admin?"pending":"tasks");
   const tabs=supTabs(k);
   if(k==="rubric")return tabs+rubricView();
@@ -1194,6 +1194,7 @@ function supView(){
   if(k==="activity")return tabs+activityView();
   if(k==="bin")return tabs+binView();
   if(k==="responses")return tabs+responsesView();
+  if(k==="logins")return tabs+loginsView();
   if(k==="myasm")return tabs+asmView(S.user);
   if(k==="mywork"){
     const mine=db.items.filter(t=>t.assignee===S.user).sort((a,b)=>a.deadlineAt-b.deadlineAt);
@@ -1678,6 +1679,25 @@ function taskDetail(t){
   }
   return h;
 }
+/* ----- Logins (superadmin): usernames and password status; temporary passwords issued in this session ----- */
+const ISSUED={};
+function genPw(name){const f=(name||"").toLowerCase().replace(/^(md|mst|dr|sk)\.?\s+/,"").split(/\s+/)[0].replace(/[^a-z]/g,"")||"user",a=new Uint32Array(1);crypto.getRandomValues(a);return f+"@"+String(100000+a[0]%900000)}
+function loginRows(){
+  const tn=id=>(db.teams.find(t=>t.id===id)||{}).name||"",ro={superadmin:0,supervisor:1,member:2},rl={superadmin:"Superadmin",supervisor:"Supervisor",member:"Team member"};
+  return Object.entries(CFG.users).map(([u,x])=>({u,name:x.name,team:tn(x.team),role:rl[x.role]||x.role,r:ro[x.role]??3,changed:!!x.pwChanged,issued:ISSUED[u]||""}))
+    .sort((a,b)=>a.team.localeCompare(b.team)||a.r-b.r||a.name.localeCompare(b.name));
+}
+function loginsView(){
+  const rows=loginRows(),n=rows.filter(r=>!r.changed).length;
+  return `<p class="hint" style="margin-top:0">Passwords are stored scrambled, so nobody can read an existing one, not even you. What you can do is reset a password: the app makes a new one, shows it once here, and the person must choose their own at next login. ${n} of ${rows.length} people have not changed their first password yet; those first passwords are in your logins file.</p>
+  <div class="tblwrap"><table class="team rcards"><thead><tr><th>Name</th><th>Username</th><th>Team</th><th>Role</th><th>Password</th><th></th></tr></thead><tbody>${rows.map(r=>`<tr><td data-l="Name"><b>${esc(r.name)}</b></td><td data-l="Username"><code>${esc(r.u)}</code></td><td data-l="Team">${esc(r.team)}</td><td data-l="Role">${esc(r.role)}</td><td data-l="Password">${r.issued?`<code>${esc(r.issued)}</code> <span class="hint">issued this session</span>`:r.changed?"Changed by the person":"First password, not changed yet"}</td><td><button class="btn" data-act="resetpw" data-k="${esc(r.u)}">Reset password</button></td></tr>`).join("")}</tbody></table></div>
+  <div class="bar"><button class="btn" data-act="csvlogins">Download logins (CSV)</button></div>`;
+}
+function loginsCsv(){
+  const rows=[["Name","Username","Team","Role","Password status","Temporary password issued this session"]];
+  loginRows().forEach(r=>rows.push([r.name,r.u,r.team,r.role,r.changed?"Changed by the person":"First password, not changed yet",r.issued]));
+  return "\ufeff"+rows.map(r=>r.map(csvCell).join(",")).join("\r\n");
+}
 </script>
 <script>
 /* ===== Actions ===== */
@@ -1817,7 +1837,7 @@ function doSaveItem(id){
   run(()=>api.updateItem(id,upd),()=>pow("Saved"));
 }
 function enter(username){
-  S.user=username;S.team=null;S.err="";S.amonth=null;S.draft=null;S.dirty=false;S.msub="tasks";S.astep="a";S.tq="";S.tf="all";S.tmonth=null;S.apers="";S.hold=false;S.tab=CFG.users[username].role==="superadmin"?"pending":CFG.users[username].role==="supervisor"?"tasks":"current";S.hist=null;S.pmonth=null;S.member=null;S.drawer=null;
+  S.user=username;S.team=null;Object.keys(ISSUED).forEach(k=>delete ISSUED[k]);S.err="";S.amonth=null;S.draft=null;S.dirty=false;S.msub="tasks";S.astep="a";S.tq="";S.tf="all";S.tmonth=null;S.apers="";S.hold=false;S.tab=CFG.users[username].role==="superadmin"?"pending":CFG.users[username].role==="supervisor"?"tasks":"current";S.hist=null;S.pmonth=null;S.member=null;S.drawer=null;
 }
 const reload=()=>api.loadAll().then(render).catch(()=>{});
 /* ===== Events ===== */
@@ -1826,7 +1846,7 @@ $app.addEventListener("click",async e=>{
   const a=el.dataset.act,id=el.dataset.id;
   if(el.tagName==="INPUT")return;
   if(a==="scrim"){if(e.target!==el)return;S.drawer=null;return render()}
-  if(a==="logout"){if(!await leave())return;api.logout().finally(()=>{S.user=null;S.drawer=null;S.member=null;db={tasks:[],items:[],requests:[],assess:[],allTasks:[],bin:{tasks:[],requests:[],assess:[]},activity:[],recurrences:[],decisions:[],teams:[],taskTitle:{}};S.team=null;VT=null;S.pwLater=false;closeModal();render()});return}
+  if(a==="logout"){if(!await leave())return;api.logout().finally(()=>{Object.keys(ISSUED).forEach(k=>delete ISSUED[k]);S.user=null;S.drawer=null;S.member=null;db={tasks:[],items:[],requests:[],assess:[],allTasks:[],bin:{tasks:[],requests:[],assess:[]},activity:[],recurrences:[],decisions:[],teams:[],taskTitle:{}};S.team=null;VT=null;S.pwLater=false;closeModal();render()});return}
   if(a==="refresh"){if(!await leave())return;S.drawer=null;return reload()}
   if(a==="tab"){if(!await leave())return;S.hold=false;S.tab=el.dataset.k;S.member=null;S.msub="tasks";return render()}
   if(a==="open"){S.drawer={type:"task",id};return render()}
@@ -1851,6 +1871,12 @@ $app.addEventListener("click",async e=>{
   if(a==="bintask"){const isReq=!!db.requests.find(r=>r.id===id);if(!await ask({title:isReq?"Delete this request?":"Move to the bin?",body:isReq?"It moves to the Rejected and deleted tab. You can restore it from there.":"You can restore it from the Rejected and deleted tab.",ok:isReq?"Delete":"Move to bin",danger:true}))return;return run(()=>api.binTask(id),()=>{S.drawer=null;pow(isReq?"Request deleted":"Moved to the bin")})}
   if(a==="bulkapprove")return doBulkApprove();
   if(a==="hidereq")return run(()=>api.hideRequest(id),()=>{S.drawer=null;pow("Removed from your list")});
+  if(a==="csvlogins")return download(`Tracker_logins_${todayStr()}_v1.0.csv`,loginsCsv());
+  if(a==="resetpw"){const u=el.dataset.k,x=CFG.users[u];if(!x||!await ask({title:"Reset password for "+x.name+"?",body:"Their current password stops working. You will see a new one once; they must choose their own at next login.",ok:"Reset password"}))return;
+    const pw=genPw(x.name);return run(()=>api.setPassword(u,pw),()=>{x.pwChanged=false;ISSUED[u]=pw;
+      const m=modal(`<h2>New password for ${esc(x.name)}</h2><p>Username: <b><code>${esc(u)}</code></b><br>Password: <b><code>${esc(pw)}</code></b></p><p class="hint">Share it privately. It stays visible on the Logins tab until you log out.</p><div class="mact"><button class="btn" data-m="copy">Copy both</button><button class="btn primary" data-m="done">Done</button></div>`);
+      m.addEventListener("click",async e=>{const b=e.target.closest("[data-m]");if(!b){if(e.target.classList.contains("mscrim"))closeModal();return}
+        if(b.dataset.m==="copy"){pow(await copyText("Username: "+u+"\nPassword: "+pw)?"Copied":"Copy failed")}else closeModal()});render()})}
   if(a==="csvdec")return download(`Supervisor_response_log_${todayStr()}_v1.0.csv`,decCsv());
   if(a==="saveapproval"){const d=Math.round(+val("ap_d"));if(!(d>=1&&d<=30))return setErr("aperr","Choose between 1 and 30 working days.");return run(()=>api.saveSetting("approval",{days:d}),()=>pow("Saved"))}
   if(a==="resettask"){const t=db.allTasks.find(x=>x.id===id);if(!t||!await ask({title:"Reset this task?",body:"Submissions, reviews, ratings and messages will be cleared and everyone goes back to in progress.",ok:"Reset task",danger:true}))return;

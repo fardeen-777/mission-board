@@ -136,7 +136,7 @@ function doSaveItem(id){
   run(()=>api.updateItem(id,upd),()=>pow("Saved"));
 }
 function enter(username){
-  S.user=username;S.team=null;S.err="";S.amonth=null;S.draft=null;S.dirty=false;S.msub="tasks";S.astep="a";S.tq="";S.tf="all";S.tmonth=null;S.apers="";S.hold=false;S.tab=CFG.users[username].role==="superadmin"?"pending":CFG.users[username].role==="supervisor"?"tasks":"current";S.hist=null;S.pmonth=null;S.member=null;S.drawer=null;
+  S.user=username;S.team=null;Object.keys(ISSUED).forEach(k=>delete ISSUED[k]);S.err="";S.amonth=null;S.draft=null;S.dirty=false;S.msub="tasks";S.astep="a";S.tq="";S.tf="all";S.tmonth=null;S.apers="";S.hold=false;S.tab=CFG.users[username].role==="superadmin"?"pending":CFG.users[username].role==="supervisor"?"tasks":"current";S.hist=null;S.pmonth=null;S.member=null;S.drawer=null;
 }
 const reload=()=>api.loadAll().then(render).catch(()=>{});
 /* ===== Events ===== */
@@ -145,7 +145,7 @@ $app.addEventListener("click",async e=>{
   const a=el.dataset.act,id=el.dataset.id;
   if(el.tagName==="INPUT")return;
   if(a==="scrim"){if(e.target!==el)return;S.drawer=null;return render()}
-  if(a==="logout"){if(!await leave())return;api.logout().finally(()=>{S.user=null;S.drawer=null;S.member=null;db={tasks:[],items:[],requests:[],assess:[],allTasks:[],bin:{tasks:[],requests:[],assess:[]},activity:[],recurrences:[],decisions:[],teams:[],taskTitle:{}};S.team=null;VT=null;S.pwLater=false;closeModal();render()});return}
+  if(a==="logout"){if(!await leave())return;api.logout().finally(()=>{Object.keys(ISSUED).forEach(k=>delete ISSUED[k]);S.user=null;S.drawer=null;S.member=null;db={tasks:[],items:[],requests:[],assess:[],allTasks:[],bin:{tasks:[],requests:[],assess:[]},activity:[],recurrences:[],decisions:[],teams:[],taskTitle:{}};S.team=null;VT=null;S.pwLater=false;closeModal();render()});return}
   if(a==="refresh"){if(!await leave())return;S.drawer=null;return reload()}
   if(a==="tab"){if(!await leave())return;S.hold=false;S.tab=el.dataset.k;S.member=null;S.msub="tasks";return render()}
   if(a==="open"){S.drawer={type:"task",id};return render()}
@@ -170,6 +170,12 @@ $app.addEventListener("click",async e=>{
   if(a==="bintask"){const isReq=!!db.requests.find(r=>r.id===id);if(!await ask({title:isReq?"Delete this request?":"Move to the bin?",body:isReq?"It moves to the Rejected and deleted tab. You can restore it from there.":"You can restore it from the Rejected and deleted tab.",ok:isReq?"Delete":"Move to bin",danger:true}))return;return run(()=>api.binTask(id),()=>{S.drawer=null;pow(isReq?"Request deleted":"Moved to the bin")})}
   if(a==="bulkapprove")return doBulkApprove();
   if(a==="hidereq")return run(()=>api.hideRequest(id),()=>{S.drawer=null;pow("Removed from your list")});
+  if(a==="csvlogins")return download(`Tracker_logins_${todayStr()}_v1.0.csv`,loginsCsv());
+  if(a==="resetpw"){const u=el.dataset.k,x=CFG.users[u];if(!x||!await ask({title:"Reset password for "+x.name+"?",body:"Their current password stops working. You will see a new one once; they must choose their own at next login.",ok:"Reset password"}))return;
+    const pw=genPw(x.name);return run(()=>api.setPassword(u,pw),()=>{x.pwChanged=false;ISSUED[u]=pw;
+      const m=modal(`<h2>New password for ${esc(x.name)}</h2><p>Username: <b><code>${esc(u)}</code></b><br>Password: <b><code>${esc(pw)}</code></b></p><p class="hint">Share it privately. It stays visible on the Logins tab until you log out.</p><div class="mact"><button class="btn" data-m="copy">Copy both</button><button class="btn primary" data-m="done">Done</button></div>`);
+      m.addEventListener("click",async e=>{const b=e.target.closest("[data-m]");if(!b){if(e.target.classList.contains("mscrim"))closeModal();return}
+        if(b.dataset.m==="copy"){pow(await copyText("Username: "+u+"\nPassword: "+pw)?"Copied":"Copy failed")}else closeModal()});render()})}
   if(a==="csvdec")return download(`Supervisor_response_log_${todayStr()}_v1.0.csv`,decCsv());
   if(a==="saveapproval"){const d=Math.round(+val("ap_d"));if(!(d>=1&&d<=30))return setErr("aperr","Choose between 1 and 30 working days.");return run(()=>api.saveSetting("approval",{days:d}),()=>pow("Saved"))}
   if(a==="resettask"){const t=db.allTasks.find(x=>x.id===id);if(!t||!await ask({title:"Reset this task?",body:"Submissions, reviews, ratings and messages will be cleared and everyone goes back to in progress.",ok:"Reset task",danger:true}))return;

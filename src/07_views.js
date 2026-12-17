@@ -15,14 +15,14 @@ function supTabs(k){
   if(isAdmin()){
     const l=[["pending","Pending",pendCount()],["overview","Overview"],["tasks","Tasks",db.tasks.length],["requests","Approvals",pendingReqs().length],["members","Team",members().length]];
     if(isMem()&&ownTeam()){l.push(["mywork","My work"],["myasm","My assessment"])}
-    l.push(["history","Task history"],["activity","Activity"],["bin","Rejected and deleted",binCount()],["responses","Supervisor responses"],["rubric","Rubric"],["settings","Settings"]);
+    l.push(["history","Task history"],["activity","Activity"],["bin","Rejected and deleted",binCount()],["responses","Supervisor responses"],["logins","Logins"],["rubric","Rubric"],["settings","Settings"]);
     return tabsHtml(l,k);
   }
   return tabsHtml([["tasks","Tasks",db.tasks.length],["requests","Approvals",pendingReqs().length],["members","Team",members().length],["bin","Rejected and deleted",binCount()],["rubric","Rubric"]],k);
 }
 function supView(){
   const now=Date.now(),admin=isAdmin();
-  const ok=admin?["pending","overview","tasks","requests","members",...(ownTeam()?["mywork","myasm"]:[]),"history","activity","bin","responses","rubric","settings"]:["tasks","requests","members","bin","rubric"];
+  const ok=admin?["pending","overview","tasks","requests","members",...(ownTeam()?["mywork","myasm"]:[]),"history","activity","bin","responses","logins","rubric","settings"]:["tasks","requests","members","bin","rubric"];
   const k=ok.includes(S.tab)?S.tab:(admin?"pending":"tasks");
   const tabs=supTabs(k);
   if(k==="rubric")return tabs+rubricView();
@@ -33,6 +33,7 @@ function supView(){
   if(k==="activity")return tabs+activityView();
   if(k==="bin")return tabs+binView();
   if(k==="responses")return tabs+responsesView();
+  if(k==="logins")return tabs+loginsView();
   if(k==="myasm")return tabs+asmView(S.user);
   if(k==="mywork"){
     const mine=db.items.filter(t=>t.assignee===S.user).sort((a,b)=>a.deadlineAt-b.deadlineAt);
@@ -516,5 +517,24 @@ function taskDetail(t){
     <h3 style="margin:6px 0 0">History</h3>${logLines(taskLog(t.id))}`;
   }
   return h;
+}
+/* ----- Logins (superadmin): usernames and password status; temporary passwords issued in this session ----- */
+const ISSUED={};
+function genPw(name){const f=(name||"").toLowerCase().replace(/^(md|mst|dr|sk)\.?\s+/,"").split(/\s+/)[0].replace(/[^a-z]/g,"")||"user",a=new Uint32Array(1);crypto.getRandomValues(a);return f+"@"+String(100000+a[0]%900000)}
+function loginRows(){
+  const tn=id=>(db.teams.find(t=>t.id===id)||{}).name||"",ro={superadmin:0,supervisor:1,member:2},rl={superadmin:"Superadmin",supervisor:"Supervisor",member:"Team member"};
+  return Object.entries(CFG.users).map(([u,x])=>({u,name:x.name,team:tn(x.team),role:rl[x.role]||x.role,r:ro[x.role]??3,changed:!!x.pwChanged,issued:ISSUED[u]||""}))
+    .sort((a,b)=>a.team.localeCompare(b.team)||a.r-b.r||a.name.localeCompare(b.name));
+}
+function loginsView(){
+  const rows=loginRows(),n=rows.filter(r=>!r.changed).length;
+  return `<p class="hint" style="margin-top:0">Passwords are stored scrambled, so nobody can read an existing one, not even you. What you can do is reset a password: the app makes a new one, shows it once here, and the person must choose their own at next login. ${n} of ${rows.length} people have not changed their first password yet; those first passwords are in your logins file.</p>
+  <div class="tblwrap"><table class="team rcards"><thead><tr><th>Name</th><th>Username</th><th>Team</th><th>Role</th><th>Password</th><th></th></tr></thead><tbody>${rows.map(r=>`<tr><td data-l="Name"><b>${esc(r.name)}</b></td><td data-l="Username"><code>${esc(r.u)}</code></td><td data-l="Team">${esc(r.team)}</td><td data-l="Role">${esc(r.role)}</td><td data-l="Password">${r.issued?`<code>${esc(r.issued)}</code> <span class="hint">issued this session</span>`:r.changed?"Changed by the person":"First password, not changed yet"}</td><td><button class="btn" data-act="resetpw" data-k="${esc(r.u)}">Reset password</button></td></tr>`).join("")}</tbody></table></div>
+  <div class="bar"><button class="btn" data-act="csvlogins">Download logins (CSV)</button></div>`;
+}
+function loginsCsv(){
+  const rows=[["Name","Username","Team","Role","Password status","Temporary password issued this session"]];
+  loginRows().forEach(r=>rows.push([r.name,r.u,r.team,r.role,r.changed?"Changed by the person":"First password, not changed yet",r.issued]));
+  return "\ufeff"+rows.map(r=>r.map(csvCell).join(",")).join("\r\n");
 }
 </script>
