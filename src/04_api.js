@@ -12,7 +12,8 @@ const ck=r=>{if(r.error)throw new Error(r.error.message);return r.data};
 const iso=t=>new Date(t).toISOString();
 const todayStr=()=>{const d=new Date();return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0")};
 const newId=()=>(crypto.randomUUID?crypto.randomUUID():"xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g,c=>{const r=Math.random()*16|0;return(c==="x"?r:(r&3|8)).toString(16)}));
-const sups=()=>Object.entries(CFG.users).filter(([,u])=>u.role==="supervisor").sort((a,b)=>a[1].name.localeCompare(b[1].name));
+let VT=null; // the team being shown: your own team, or the one the superadmin switched to
+const sups=()=>Object.entries(CFG.users).filter(([,u])=>u.role==="supervisor"&&u.team===VT).sort((a,b)=>a[1].name.localeCompare(b[1].name));
 const mailOf=u=>u.trim().toLowerCase().replace(/[^a-z0-9._-]/g,"_")+EMAIL_DOMAIN;
 const dstr=x=>x?String(x).slice(0,10):"";
 
@@ -29,7 +30,7 @@ const api={
   },
   async logout(){await sb.auth.signOut();ME=null},
   async loadAll(){
-    const [pr,tk,as,rt,ms,ex,tm,am,ar,st,fb,rs,pq,rc]=await Promise.all([
+    const [pr,tk,as,rt,ms,ex,tm,am,ar,st,fb,rs,pq,rc,tr,dr]=await Promise.all([
       sb.from("profiles").select("*"),
       sb.from("tasks").select("*"),
       sb.from("task_assignments").select("*"),
@@ -43,19 +44,27 @@ const api={
       sb.from("assessment_feedback").select("*"),
       sb.rpc("rating_status"),
       sb.rpc("task_prereqs"),
-      sb.from("task_recurrences").select("*")
+      sb.from("task_recurrences").select("*"),
+      sb.from("teams").select("*"),
+      sb.from("task_decisions").select("*")
     ]);
-    const profiles=ck(pr),tasks=ck(tk),asg=ck(as),ratings=ck(rt),msgs=ck(ms),exts=ck(ex),team=ck(tm)||[],amRows=ck(am)||[],arRows=ck(ar)||[],fbRows=ck(fb)||[],stRows=ck(rs)||[],pqRows=ck(pq)||[],rcRows=ck(rc)||[];
+    const profiles=ck(pr),tasks=ck(tk),asg=ck(as),ratings=ck(rt),msgs=ck(ms),exts=ck(ex),team=ck(tm)||[],amRows=ck(am)||[],arRows=ck(ar)||[],fbRows=ck(fb)||[],stRows=ck(rs)||[],pqRows=ck(pq)||[],rcRows=ck(rc)||[],teamRows=ck(tr)||[],decRows=ck(dr)||[];
     applySettings(ck(st)||[]);
     CFG.users={};
     for(const k in uidName)delete uidName[k];
-    profiles.forEach(p=>{CFG.users[p.username]={id:p.id,name:p.full_name,role:p.role,member:!!p.is_member,designation:p.designation||"",staffId:p.staff_id||p.username,pwChanged:!!p.pw_changed};uidName[p.id]=p.username});
+    profiles.forEach(p=>{CFG.users[p.username]={id:p.id,name:p.full_name,role:p.role,member:!!p.is_member,designation:p.designation||"",staffId:p.staff_id||p.username,pwChanged:!!p.pw_changed,team:p.team_id||null};uidName[p.id]=p.username});
     const me=profiles.find(p=>p.id===ME.id);
     if(!me)throw new Error("No profile found for this account. Ask the administrator to check your account.");
     ME.username=me.username;ME.pwChanged=!!me.pw_changed;
     const admin=me.role==="superadmin";
+    db.teams=teamRows.sort((a,b)=>a.name.localeCompare(b.name));
+    VT=admin&&S.team&&db.teams.some(t=>t.id===S.team)?S.team:me.team_id;
+    if(admin)S.team=VT;
+    const teamName=(db.teams.find(t=>t.id===VT)||{}).name||"";
+    ME.team=VT;ME.teamName=teamName;
     const tById={};
-    const all=tasks.map(t=>{const o={id:t.id,title:t.title,desc:t.description,priority:t.priority,amount:t.amount,unit:t.unit,
+    db.taskTitle=Object.fromEntries(tasks.map(t=>[t.id,t.title]));
+    const all=tasks.filter(t=>!t.team_id||t.team_id===VT).map(t=>{const o={id:t.id,teamId:t.team_id||null,proposed:t.proposed||null,hidden:!!t.proposer_hidden,title:t.title,desc:t.description,priority:t.priority,amount:t.amount,unit:t.unit,
       createdBy:t.created_by?(uidName[t.created_by]||"?"):null,proposedBy:t.proposed_by?(uidName[t.proposed_by]||"?"):null,proposal:t.proposal,
       declineReason:t.decline_reason||"",createdAt:Date.parse(t.created_at),deletedAt:t.deleted_at?Date.parse(t.deleted_at):null,
       deletedBy:t.deleted_by?(uidName[t.deleted_by]||"?"):null,recurrenceId:t.recurrence_id||null,
@@ -75,7 +84,7 @@ const api={
     const live=all.filter(t=>!t.deletedAt);
     db.tasks=live.filter(t=>t.proposal==="approved");
     db.items=db.tasks.flatMap(t=>t.items);
-    db.requests=live.filter(t=>t.proposal!=="approved").sort((a,b)=>b.createdAt-a.createdAt);
+    db.requests=live.filter(t=>t.proposal!=="approved"&&!(t.hidden&&me.role==="member")).sort((a,b)=>b.createdAt-a.createdAt);
     db.allTasks=all.filter(t=>t.proposal==="approved");   // includes deleted (administrator only receives these)
     const mkA=a=>{
       const sp={},stat={},fb=fbRows.find(f=>f.assessment_id===a.id)||{};
@@ -87,11 +96,14 @@ const api={
         self:a.self_scores||{},sups:sp,stat,allSigned,b:[a.b1||"",a.b2||"",a.b3||""],c:[fb.c1||"",fb.c2||"",fb.c3||"",fb.c4||""],cBy:fb.c_by?(uidName[fb.c_by]||""):"",
         empSigned:a.emp_signed_at?Date.parse(a.emp_signed_at):null,deletedAt:a.deleted_at?Date.parse(a.deleted_at):null,deletedBy:a.deleted_by?(uidName[a.deleted_by]||""):""};
     };
-    const allA=amRows.map(mkA);
+    const teamOf=id=>(profiles.find(p=>p.id===id)||{}).team_id;
+    const allA=amRows.filter(a=>teamOf(a.employee_id)===VT).map(mkA);
     db.assess=allA.filter(a=>!a.deletedAt);
     db.bin={tasks:all.filter(t=>t.deletedAt&&t.proposal==="approved"),requests:all.filter(t=>t.deletedAt&&t.proposal!=="approved"),assess:allA.filter(a=>a.deletedAt)};
     db.activity=[];
-    db.recurrences=rcRows.map(r=>({id:r.id,templateId:r.template_task,every:r.every,unit:r.unit,nextOn:dstr(r.next_on),endsOn:dstr(r.ends_on),active:!!r.active}));
+    db.recurrences=rcRows.filter(r=>tById[r.template_task]).map(r=>({id:r.id,templateId:r.template_task,every:r.every,unit:r.unit,nextOn:dstr(r.next_on),endsOn:dstr(r.ends_on),active:!!r.active}));
+    db.decisions=decRows.map(d=>({id:d.id,taskId:d.task_id,teamId:d.team_id,proposer:uidName[d.proposer]||"",round:d.round,submittedAt:Date.parse(d.submitted_at),respondBy:Date.parse(d.respond_by),
+      decidedAt:d.decided_at?Date.parse(d.decided_at):null,decidedBy:d.decided_by?(uidName[d.decided_by]||""):"",outcome:d.outcome||null,reason:d.reason||"",changes:d.changes||null,late:d.late,byAdmin:!!d.by_admin})).sort((a,b)=>a.id-b.id);
     if(admin){
       const lg=await sb.from("activity_log").select("*").order("id",{ascending:false}).limit(1500);
       db.activity=(ck(lg)||[]).map(r=>({id:r.id,at:Date.parse(r.at),actor:r.actor_name,action:r.action,entity:r.entity,taskId:r.task_id,assignmentId:r.assignment_id,
@@ -109,7 +121,7 @@ const api={
   },
   async createTask(t){
     const id=newId();
-    ck(await sb.from("tasks").insert({id,title:t.title,description:t.desc,created_by:ME.id,priority:t.priority,amount:t.amount,unit:t.unit,recurrence_id:t.recurrenceId||null}));
+    ck(await sb.from("tasks").insert({id,title:t.title,description:t.desc,created_by:ME.id,team_id:VT,priority:t.priority,amount:t.amount,unit:t.unit,recurrence_id:t.recurrenceId||null}));
     const after=t.after||[];
     if(after.length)ck(await sb.from("task_deps").insert(after.map(d=>({task_id:id,depends_on:d}))));
     const blocked=after.some(d=>{const x=db.allTasks.find(z=>z.id===d);return x&&!(x.items.length&&x.items.every(isAccepted))});
@@ -148,7 +160,7 @@ const api={
       const won=ck(await sb.rpc("claim_recurrence",{p_id:r.id,p_next:next}));
       if(!won)continue;
       const id=newId();
-      ck(await sb.from("tasks").insert({id,title:tpl.title,description:tpl.desc,created_by:ME.id,priority:tpl.priority,amount:tpl.amount,unit:tpl.unit,recurrence_id:r.id}));
+      ck(await sb.from("tasks").insert({id,title:tpl.title,description:tpl.desc,created_by:ME.id,team_id:tpl.teamId||VT,priority:tpl.priority,amount:tpl.amount,unit:tpl.unit,recurrence_id:r.id}));
       await api._assign(id,tpl.items.map(i=>i.assignee),tpl.items[0]?tpl.items[0].qualityOn:false,tpl.amount,tpl.unit,false);
       made++;
     }
@@ -162,7 +174,7 @@ const api={
   async saveSetting(key,value){ck(await sb.from("app_settings").upsert({key,value,updated_at:iso(Date.now()),updated_by:ME.id}))},
   async exportAll(){
     const out={exportedAt:new Date().toISOString(),by:ME.username};
-    for(const tb of["profiles","tasks","task_assignments","quality_ratings","task_messages","task_extensions","task_deps","task_recurrences","assessments","assessment_ratings","assessment_feedback","app_settings","activity_log"]){
+    for(const tb of["teams","task_decisions","profiles","tasks","task_assignments","quality_ratings","task_messages","task_extensions","task_deps","task_recurrences","assessments","assessment_ratings","assessment_feedback","app_settings","activity_log"]){
       const r=await sb.from(tb).select("*");out[tb]=r.error?{error:r.error.message}:r.data;
     }
     return out;
@@ -172,13 +184,15 @@ const api={
   },
   async withdraw(taskId){ck(await sb.from("tasks").delete().eq("id",taskId))},
   async approve(task,f){
-    ck(await sb.from("tasks").update({priority:f.priority,amount:f.amount,unit:f.unit,proposal:"approved",created_by:ME.id,decline_reason:""}).eq("id",task.id));
+    ck(await sb.rpc("decide_task",{p_task:task.id,p_outcome:"approved",p_title:f.title||null,p_desc:f.desc===undefined?null:f.desc,p_priority:f.priority,p_amount:f.amount,p_unit:f.unit,p_reason:""}));
     const after=f.after||[];
     if(after.length)ck(await sb.from("task_deps").insert(after.map(d=>({task_id:task.id,depends_on:d}))));
     const blocked=after.some(d=>{const x=db.allTasks.find(z=>z.id===d);return x&&!(x.items.length&&x.items.every(isAccepted))});
     await api._assign(task.id,f.assignees,f.qualityOn,f.amount,f.unit,blocked);
   },
-  async decline(task,reason){ck(await sb.from("tasks").update({proposal:"declined",decline_reason:reason}).eq("id",task.id))},
+  async decline(task,reason){ck(await sb.rpc("decide_task",{p_task:task.id,p_outcome:"rejected",p_reason:reason}))},
+  async resubmit(task,t){ck(await sb.rpc("resubmit_task",{p_task:task.id,p_title:t.title,p_desc:t.desc,p_amount:t.amount,p_unit:t.unit}))},
+  async hideRequest(id){ck(await sb.rpc("hide_request",{p_task:id}))},
   async submit(id,note){ck(await sb.rpc("submit_assignment",{p_assignment:id,p_note:note||""}))},
   async accept(id,res,q,ratings){
     if(q){
@@ -218,8 +232,8 @@ const api={
   /* ----- Administrator ----- */
   async updateTask(id,f){ck(await sb.from("tasks").update(f).eq("id",id))},
   async updateItem(id,f){ck(await sb.from("task_assignments").update(f).eq("id",id))},
-  async binTask(id){ck(await sb.from("tasks").update({deleted_at:iso(Date.now()),deleted_by:ME.id}).eq("id",id))},
-  async restoreTask(id){ck(await sb.from("tasks").update({deleted_at:null,deleted_by:null}).eq("id",id))},
+  async binTask(id){ck(await sb.rpc("trash_task",{p_task:id}))},
+  async restoreTask(id){ck(await sb.rpc("restore_task",{p_task:id}))},
   async purgeTask(id){ck(await sb.from("tasks").delete().eq("id",id))},
   async resetTask(id,restart,amount,unit){
     ck(await sb.rpc("admin_reset_task",{p_task:id,p_new_deadline:restart?iso(calcDeadline(Date.now(),amount,unit)):null}));
@@ -235,7 +249,7 @@ const api={
     if(res==="completed"||res==="partial"){upd.reviewed_at=iso(Date.now());if(!it.submittedAt)upd.submitted_at=iso(Date.now())}
     ck(await sb.from("task_assignments").update(upd).eq("id",it.id));
   },
-  async reopenRequest(id){ck(await sb.from("tasks").update({proposal:"pending",decline_reason:""}).eq("id",id))},
+  async reopenRequest(id){ck(await sb.rpc("reopen_request",{p_task:id}))},
   async binAssess(id){ck(await sb.from("assessments").update({deleted_at:iso(Date.now()),deleted_by:ME.id}).eq("id",id))},
   async restoreAssess(id){ck(await sb.from("assessments").update({deleted_at:null,deleted_by:null}).eq("id",id))},
   async purgeAssess(id){ck(await sb.from("assessments").delete().eq("id",id))},

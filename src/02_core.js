@@ -19,7 +19,8 @@ const CFG={
   users:{},
   work:{on:true,weekend:[5,6],start:8,end:17,lunchStart:13,lunchHours:1,holidays:[],holidaySet:{}},
   monthly:{enabled:false,tasks:50,soft:50},
-  window:{enabled:false,open:1,close:7}
+  window:{enabled:false,open:1,close:7},
+  approval:{days:3}
 };
 const HOUR=36e5,DAY=864e5;
 const UNIT={hours:HOUR,days:DAY,weeks:7*DAY,months:30*DAY};
@@ -71,6 +72,7 @@ function applySettings(rows){
     if(r.key==="work"){const w={...CFG.work,...r.value};w.holidays=r.value.holidays||[];w.holidaySet=Object.fromEntries(w.holidays.map(h=>[h.d,h.n||"Holiday"]));CFG.work=w}
     if(r.key==="monthly")CFG.monthly={...CFG.monthly,...r.value};
     if(r.key==="window")CFG.window={...CFG.window,...r.value};
+    if(r.key==="approval")CFG.approval={...CFG.approval,...r.value};
   });
 }
 const fmtDT=t=>new Date(t).toLocaleString([],{day:"numeric",month:"short",year:"numeric",hour:"numeric",minute:"2-digit"});

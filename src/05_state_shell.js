@@ -1,13 +1,13 @@
 <script>
 /* ===== State and helpers ===== */
-let db={tasks:[],items:[],requests:[],assess:[],allTasks:[],bin:{tasks:[],requests:[],assess:[]},activity:[],recurrences:[]};
+let db={tasks:[],items:[],requests:[],assess:[],allTasks:[],bin:{tasks:[],requests:[],assess:[]},activity:[],recurrences:[],decisions:[],teams:[],taskTitle:{}};
 let S={user:null,tab:"tasks",member:null,msub:"tasks",amonth:null,pmonth:null,hist:null,hq:"",af:"all",aq:"",draft:null,dirty:false,drawer:null,err:"",booting:true,banner:"",astep:"a",info:{},tq:"",tsort:{k:"name",dir:1},tf:"all",tmonth:null,oview:null,restore:null};
 const $app=document.getElementById("app");
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const taskById=id=>db.tasks.find(t=>t.id===id)||db.requests.find(t=>t.id===id);
 const itemById=id=>db.items.find(i=>i.id===id);
 const myItem=taskId=>db.items.find(i=>i.taskId===taskId&&i.assignee===S.user);
-const members=()=>Object.entries(CFG.users).filter(([,u])=>u.member).sort((a,b)=>a[1].name.localeCompare(b[1].name));
+const members=()=>Object.entries(CFG.users).filter(([,u])=>u.member&&u.team===VT).sort((a,b)=>a[1].name.localeCompare(b[1].name));
 const nm=u=>CFG.users[u]?CFG.users[u].name:u;
 const isSup=()=>S.user&&CFG.users[S.user]&&(CFG.users[S.user].role==="supervisor"||CFG.users[S.user].role==="superadmin");
 const isAdmin=()=>S.user&&CFG.users[S.user]&&CFG.users[S.user].role==="superadmin";
@@ -22,6 +22,19 @@ const pips=v=>`<div class="pips" aria-hidden="true">`+[1,2,3,4,5,6].map(i=>`<spa
 let NAV="";
 const prioLabel=p=>p[0].toUpperCase()+p.slice(1)+" · "+CFG.priority[p];
 const timeText=t=>`${t.amount} ${t.unit}`;
+const ownTeam=()=>!!S.user&&!!CFG.users[S.user]&&CFG.users[S.user].team===VT;
+/* Supervisor response clock: every request has a "respond by" time set by the database (working days). */
+const dayShort=ms=>new Date(ms).toLocaleDateString([],{weekday:"short",day:"numeric",month:"short"});
+const decsOf=t=>db.decisions.filter(d=>d.taskId===t.id);
+const decOpen=t=>{for(let i=db.decisions.length-1;i>=0;i--){const d=db.decisions[i];if(d.taskId===t.id&&!d.outcome)return d}return null};
+const sentAt=t=>{const d=decOpen(t);return d?d.submittedAt:t.createdAt};
+function clockOf(d,now){
+  if(!d)return null;
+  if(now>d.respondBy){const n=workDiff(d.respondBy,now);return{late:true,warn:false,short:"Overdue",long:"Overdue"+(n>0?" by "+n+" working day"+(n>1?"s":""):"")+", was due "+dayShort(d.respondBy)}}
+  const n=workDiff(now,d.respondBy);
+  return{late:false,warn:n<=1,short:n===0?"due today":n+" working day"+(n>1?"s":"")+" left",long:"Respond by "+dayShort(d.respondBy)+(n===0?" (today)":" ("+n+" working day"+(n>1?"s":"")+" left)")};
+}
+const teamSwitch=()=>isAdmin()&&db.teams.length>1?`<label class="teamsel" for="teamsel">Team<select id="teamsel">${db.teams.map(t=>`<option value="${t.id}"${t.id===VT?" selected":""}>${esc(t.name)}</option>`).join("")}</select></label>`:"";
 const ago2=t=>{const d=Math.floor((Date.now()-t)/864e5);return d<1?"today":d===1?"1 day":d+" days"};
 
 function stateOf(t,now){
@@ -57,9 +70,12 @@ function taskRow(t){
   <span class="pill ${s.c}">${s.l}</span></button>`;
 }
 function requestRow(t,showWho){
-  const st=t.proposal==="declined"?{l:"Declined",c:"late"}:{l:"Awaiting approval",c:"rev"};
+  const declined=t.proposal==="declined",st=declined?{l:"Rejected",c:"late"}:{l:"Awaiting approval",c:"rev"};
+  const ck=declined?null:clockOf(decOpen(t),Date.now());
+  const clock=ck?`<span class="age ${ck.late?"bad":ck.warn?"warn":""}">${isSup()?"Respond":"Supervisor responds"}: ${ck.short}</span>`:"";
+  const why=declined&&t.declineReason?`<span>Reason: ${esc(t.declineReason)}</span>`:"";
   return `<button class="row" data-act="openreq" data-id="${t.id}"><span class="stripe"></span>
-  <span><span class="t">${esc(t.title)}</span><span class="meta">${showWho?`<span>${av(t.proposedBy)}${esc(nm(t.proposedBy))}</span>`:""}<span>Suggested time ${timeText(t)}</span></span></span>
+  <span><span class="t">${esc(t.title)}</span><span class="meta">${showWho?`<span>${av(t.proposedBy)}${esc(nm(t.proposedBy))}</span>`:""}<span>Suggested time ${timeText(t)}</span>${clock}${why}</span></span>
   <span class="pill ${st.c}">${st.l}</span></button>`;
 }
 function summaryTiles(sc){
@@ -80,7 +96,7 @@ function scoreTable(items){
 }
 
 /* ===== Shell ===== */
-const TITLES={tasks:"Tasks",requests:"Requests",members:"Team",pending:"Pending",history:"Task history",activity:"Activity",bin:"Bin",mywork:"My work",myasm:"My assessment",current:"Current tasks",late:"Late tasks",completed:"Completed tasks",myreq:"My requests",score:"My scores",asm:"Monthly assessment",rubric:"Rubric",overview:"Overview",settings:"Settings"};
+const TITLES={tasks:"Tasks",requests:"Approvals",members:"Team",pending:"Pending",history:"Task history",activity:"Activity",bin:"Rejected and deleted",responses:"Supervisor responses",mywork:"My work",myasm:"My assessment",current:"Current tasks",late:"Late tasks",completed:"Completed tasks",myreq:"My requests",score:"My scores",asm:"Monthly assessment",rubric:"Rubric",overview:"Overview",settings:"Settings"};
 function render(){
   if(S.booting){$app.innerHTML=`<div class="login"><div class="login-card">${EMB}<h1>Performance Tracker</h1><p class="hint">Loading...</p></div></div>`;return}
   if(!S.user){$app.innerHTML=loginView();return}
@@ -91,8 +107,8 @@ function render(){
   let title=TITLES[key]||"Tasks";
   if(sup&&key==="members"&&S.member)title=nm(S.member);
   const bn=(S.banner?`<div class="msg bad">${esc(S.banner)}</div>`:"")+reminderHtml();
-  $app.innerHTML=`<div class="shell"><aside class="side"><div class="brandrow">${EMB}<span>Performance Tracker</span></div><nav class="nav" role="tablist">${NAV}</nav>
-  <div class="usercard">${av(S.user)}<div><div class="un">${esc(u.name)}</div><div class="ur">${ROLE[u.role]}</div></div><div class="uact"><button class="btn sm" data-act="chpw">Change password</button><button class="btn sm" data-act="logout">Log out</button></div></div></aside>
+  $app.innerHTML=`<div class="shell"><aside class="side"><div class="brandrow">${EMB}<span>Performance Tracker</span></div>${teamSwitch()}<nav class="nav" role="tablist">${NAV}</nav>
+  <div class="usercard">${av(S.user)}<div><div class="un">${esc(u.name)}</div><div class="ur">${ROLE[u.role]}${ME&&ME.teamName?" · "+esc(ME.teamName):""}</div></div><div class="uact"><button class="btn sm" data-act="chpw">Change password</button><button class="btn sm" data-act="logout">Log out</button></div></div></aside>
   <main class="main"><div class="pagehead"><h1>${esc(title)}</h1><button class="btn sm" data-act="refresh">Refresh</button></div>${bn}${body}</main></div>${S.drawer?drawerView():""}`;
 }
 function loginView(){

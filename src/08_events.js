@@ -80,15 +80,28 @@ function doPropose(){
   run(()=>api.propose({title,desc:val("rd").trim(),amount:n,unit:val("ru2")}),()=>{S.tab="myreq";pow("Sent to your supervisor");render()});
 }
 function doApprove(id){
-  const t=db.requests.find(r=>r.id===id),n=Math.round(+val("an")),who=checkedUsers();
+  const t=db.requests.find(r=>r.id===id),n=Math.round(+val("an")),who=checkedUsers(),title=val("at").trim();
+  if(!title)return setErr("aerr","The title cannot be empty.");
   if(!(n>=1))return setErr("aerr","Enter a time allowed of at least 1.");
   if(!who.length)return setErr("aerr","Choose at least one person to assign the task to.");
-  run(()=>api.approve(t,{priority:val("ap"),amount:n,unit:val("au"),qualityOn:document.getElementById("aq").checked,assignees:who,after:checkedAfter()}),()=>{S.tab="tasks";pow("Approved and assigned");render()});
+  run(()=>api.approve(t,{title,desc:val("ad").trim(),priority:val("ap"),amount:n,unit:val("au"),qualityOn:document.getElementById("aq").checked,assignees:who,after:checkedAfter()}),()=>{S.tab="tasks";pow("Approved and assigned");render()});
 }
 function doDecline(id){
   const t=db.requests.find(r=>r.id===id),r=val("dr").trim();
   if(!r)return setErr("derr","Write a short reason so the member understands.");
-  run(()=>api.decline(t,r),()=>pow("Request declined"));
+  run(()=>api.decline(t,r),()=>{S.drawer=null;pow("Request rejected")});
+}
+function doResend(id){
+  const t=db.requests.find(r=>r.id===id),title=val("sr_t").trim(),n=Math.round(+val("sr_n"));
+  if(!title||!(n>=1))return setErr("srerr","Enter a title and the time needed (at least 1).");
+  run(()=>api.resubmit(t,{title,desc:val("sr_d").trim(),amount:n,unit:val("sr_u")}),()=>{S.drawer=null;S.tab="myreq";pow("Sent again")});
+}
+async function doBulkApprove(){
+  const ids=[...document.querySelectorAll(".bk:checked")].map(c=>c.value).filter(i=>db.requests.some(r=>r.id===i&&r.proposal==="pending"));
+  if(!ids.length)return pow("Tick at least one request first");
+  const pr=val("bkp");
+  if(!await ask({title:"Approve "+ids.length+(ids.length>1?" requests?":" request?"),body:"Each task is given to the person who suggested it, with the time they asked for, priority "+pr+", and no quality score.",ok:"Approve"}))return;
+  run(async()=>{for(const i of ids){const t=db.requests.find(r=>r.id===i);if(t)await api.approve(t,{title:t.title,desc:t.desc,priority:pr,amount:t.amount,unit:t.unit,qualityOn:false,assignees:[t.proposedBy],after:[]})}},()=>pow(ids.length+(ids.length>1?" requests approved":" request approved")));
 }
 async function leave(){if(S.dirty){if(!await ask({title:"Leave without saving?",body:"You have unsaved changes. A copy is kept on this device and offered back the next time you open this page.",ok:"Leave",cancel:"Stay"}))return false;S.dirty=false}return true}
 function doAsm(mode,u){
@@ -123,7 +136,7 @@ function doSaveItem(id){
   run(()=>api.updateItem(id,upd),()=>pow("Saved"));
 }
 function enter(username){
-  S.user=username;S.err="";S.amonth=null;S.draft=null;S.dirty=false;S.msub="tasks";S.astep="a";S.tq="";S.tf="all";S.tmonth=null;S.apers="";S.hold=false;S.tab=CFG.users[username].role==="superadmin"?"pending":CFG.users[username].role==="supervisor"?"tasks":"current";S.hist=null;S.pmonth=null;S.member=null;S.drawer=null;
+  S.user=username;S.team=null;S.err="";S.amonth=null;S.draft=null;S.dirty=false;S.msub="tasks";S.astep="a";S.tq="";S.tf="all";S.tmonth=null;S.apers="";S.hold=false;S.tab=CFG.users[username].role==="superadmin"?"pending":CFG.users[username].role==="supervisor"?"tasks":"current";S.hist=null;S.pmonth=null;S.member=null;S.drawer=null;
 }
 const reload=()=>api.loadAll().then(render).catch(()=>{});
 /* ===== Events ===== */
@@ -132,7 +145,7 @@ $app.addEventListener("click",async e=>{
   const a=el.dataset.act,id=el.dataset.id;
   if(el.tagName==="INPUT")return;
   if(a==="scrim"){if(e.target!==el)return;S.drawer=null;return render()}
-  if(a==="logout"){if(!await leave())return;api.logout().finally(()=>{S.user=null;S.drawer=null;S.member=null;db={tasks:[],items:[],requests:[],assess:[],allTasks:[],bin:{tasks:[],requests:[],assess:[]},activity:[],recurrences:[]};S.pwLater=false;closeModal();render()});return}
+  if(a==="logout"){if(!await leave())return;api.logout().finally(()=>{S.user=null;S.drawer=null;S.member=null;db={tasks:[],items:[],requests:[],assess:[],allTasks:[],bin:{tasks:[],requests:[],assess:[]},activity:[],recurrences:[],decisions:[],teams:[],taskTitle:{}};S.team=null;VT=null;S.pwLater=false;closeModal();render()});return}
   if(a==="refresh"){if(!await leave())return;S.drawer=null;return reload()}
   if(a==="tab"){if(!await leave())return;S.hold=false;S.tab=el.dataset.k;S.member=null;S.msub="tasks";return render()}
   if(a==="open"){S.drawer={type:"task",id};return render()}
@@ -154,7 +167,11 @@ $app.addEventListener("click",async e=>{
   if(a==="restore"){const k=el.dataset.k;return run(()=>k==="a"?api.restoreAssess(id):api.restoreTask(id),()=>pow("Restored"))}
   if(a==="purge"){const k=el.dataset.k;if(!await ask({title:"Delete forever?",body:"This cannot be undone.",ok:"Delete forever",danger:true}))return;return run(()=>k==="a"?api.purgeAssess(id):api.purgeTask(id),()=>pow("Deleted forever"))}
   if(a==="reopenreq")return run(()=>api.reopenRequest(id),()=>pow("Back to pending"));
-  if(a==="bintask"){if(!await ask({title:"Move to the bin?",body:"You can restore it from the Bin tab.",ok:"Move to bin",danger:true}))return;return run(()=>api.binTask(id),()=>pow("Moved to the bin"))}
+  if(a==="bintask"){const isReq=!!db.requests.find(r=>r.id===id);if(!await ask({title:isReq?"Delete this request?":"Move to the bin?",body:isReq?"It moves to the Rejected and deleted tab. You can restore it from there.":"You can restore it from the Rejected and deleted tab.",ok:isReq?"Delete":"Move to bin",danger:true}))return;return run(()=>api.binTask(id),()=>{S.drawer=null;pow(isReq?"Request deleted":"Moved to the bin")})}
+  if(a==="bulkapprove")return doBulkApprove();
+  if(a==="hidereq")return run(()=>api.hideRequest(id),()=>{S.drawer=null;pow("Removed from your list")});
+  if(a==="csvdec")return download(`Supervisor_response_log_${todayStr()}_v1.0.csv`,decCsv());
+  if(a==="saveapproval"){const d=Math.round(+val("ap_d"));if(!(d>=1&&d<=30))return setErr("aperr","Choose between 1 and 30 working days.");return run(()=>api.saveSetting("approval",{days:d}),()=>pow("Saved"))}
   if(a==="resettask"){const t=db.allTasks.find(x=>x.id===id);if(!t||!await ask({title:"Reset this task?",body:"Submissions, reviews, ratings and messages will be cleared and everyone goes back to in progress.",ok:"Reset task",danger:true}))return;
     const rc=document.getElementById("rc_"+id).checked;return run(()=>api.resetTask(id,rc,t.amount,t.unit),()=>pow("Task reset"))}
   if(a==="rmassignee"){const it=itemById(id);if(!it||!await ask({title:"Remove "+nm(it.assignee)+"?",body:"Their submission and ratings for this task will be deleted.",ok:"Remove",danger:true}))return;return run(()=>api.removeAssignee(id),()=>pow("Removed"))}
@@ -201,6 +218,8 @@ $app.addEventListener("click",async e=>{
 });
 $app.addEventListener("change",async e=>{
   const el=e.target;
+  if(el.id==="bkall"){document.querySelectorAll(".bk").forEach(c=>{c.checked=el.checked});return}
+  if(el.id==="teamsel"){if(!await leave()){el.value=S.team;return}S.team=el.value;S.member=null;S.drawer=null;S.hist=null;S.draft=null;S.msub="tasks";return reload()}
   if(el.id==="tmonth"){S.tmonth=el.value;return render()}
   if(el.id==="omonth"){S.oview=el.value;return}
   if(el.id==="tq"){S.tq=el.value;return render()}
@@ -236,6 +255,7 @@ $app.addEventListener("submit",async e=>{
   if(id==="newForm")doCreate();
   if(id==="reqForm")doPropose();
   if(id==="apprForm")doApprove(e.target.dataset.id);
+  if(id==="resendForm")doResend(e.target.dataset.id);
   if(id==="editTask"){
     const tid=e.target.dataset.id,n=Math.round(+val("en")),title=val("et").trim();
     if(!title||!(n>=1))return setErr("eterr","Enter a title and a time allowed of at least 1.");

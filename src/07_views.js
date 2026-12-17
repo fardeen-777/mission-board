@@ -8,20 +8,21 @@ const monthsBack=n=>{const out=[];let d=new Date(),y=d.getFullYear(),m=d.getMont
 const ymd=ms=>{const d=new Date(ms);return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0")};
 const dayHead=ms=>new Date(ms).toLocaleDateString([],{weekday:"long",day:"numeric",month:"long",year:"numeric"});
 const tm=ms=>new Date(ms).toLocaleTimeString([],{hour:"numeric",minute:"2-digit"});
-function binCount(){return db.bin.tasks.length+db.bin.requests.length+db.bin.assess.length}
+const rejectedReqs=()=>db.requests.filter(r=>r.proposal==="declined");
+function binCount(){return db.bin.tasks.length+db.bin.requests.length+db.bin.assess.length+rejectedReqs().length}
 function pendCount(){return pendingReqs().length+awaitingReview().length}
 function supTabs(k){
   if(isAdmin()){
-    const l=[["pending","Pending",pendCount()],["overview","Overview"],["tasks","Tasks",db.tasks.length],["requests","Requests",pendingReqs().length],["members","Team",members().length]];
-    if(isMem()){l.push(["mywork","My work"],["myasm","My assessment"])}
-    l.push(["history","Task history"],["activity","Activity"],["bin","Bin",binCount()],["rubric","Rubric"],["settings","Settings"]);
+    const l=[["pending","Pending",pendCount()],["overview","Overview"],["tasks","Tasks",db.tasks.length],["requests","Approvals",pendingReqs().length],["members","Team",members().length]];
+    if(isMem()&&ownTeam()){l.push(["mywork","My work"],["myasm","My assessment"])}
+    l.push(["history","Task history"],["activity","Activity"],["bin","Rejected and deleted",binCount()],["responses","Supervisor responses"],["rubric","Rubric"],["settings","Settings"]);
     return tabsHtml(l,k);
   }
-  return tabsHtml([["tasks","Tasks",db.tasks.length],["requests","Requests",pendingReqs().length],["members","Team",members().length],["rubric","Rubric"]],k);
+  return tabsHtml([["tasks","Tasks",db.tasks.length],["requests","Approvals",pendingReqs().length],["members","Team",members().length],["bin","Rejected and deleted",binCount()],["rubric","Rubric"]],k);
 }
 function supView(){
   const now=Date.now(),admin=isAdmin();
-  const ok=admin?["pending","overview","tasks","requests","members","mywork","myasm","history","activity","bin","rubric","settings"]:["tasks","requests","members","rubric"];
+  const ok=admin?["pending","overview","tasks","requests","members",...(ownTeam()?["mywork","myasm"]:[]),"history","activity","bin","responses","rubric","settings"]:["tasks","requests","members","bin","rubric"];
   const k=ok.includes(S.tab)?S.tab:(admin?"pending":"tasks");
   const tabs=supTabs(k);
   if(k==="rubric")return tabs+rubricView();
@@ -31,6 +32,7 @@ function supView(){
   if(k==="history")return tabs+historyView();
   if(k==="activity")return tabs+activityView();
   if(k==="bin")return tabs+binView();
+  if(k==="responses")return tabs+responsesView();
   if(k==="myasm")return tabs+asmView(S.user);
   if(k==="mywork"){
     const mine=db.items.filter(t=>t.assignee===S.user).sort((a,b)=>a.deadlineAt-b.deadlineAt);
@@ -49,11 +51,7 @@ function supView(){
     }
     return tabs+teamView(now);
   }
-  if(k==="requests"){
-    const pend=pendingReqs(),dec=db.requests.filter(r=>r.proposal==="declined");
-    return tabs+`<h2 class="sec">Awaiting a decision</h2><div class="list">${pend.length?pend.map(r=>requestRow(r,true)).join(""):'<div class="empty">No pending requests. Tasks that members suggest will appear here.</div>'}</div>`+
-      (dec.length?`<h2 class="sec">Declined</h2><div class="list">${dec.map(r=>requestRow(r,true)).join("")}</div>`:"");
-  }
+  if(k==="requests")return tabs+approvalsView();
   const ts=[...db.tasks].sort((a,b)=>Math.min(...a.items.map(i=>i.deadlineAt),Infinity)-Math.min(...b.items.map(i=>i.deadlineAt),Infinity));
   const rec=db.recurrences.filter(r=>r.active);
   const recHtml=rec.length?`<h2 class="sec">Repeating tasks</h2><div class="list">${rec.map(r=>{const t=db.allTasks.find(x=>x.id===r.templateId);
@@ -100,7 +98,8 @@ function pendRow(it){
   <span><span class="t">${esc(it.title)}</span><span class="meta"><span>${av(it.assignee)}${esc(nm(it.assignee))}</span>${wait}${it.team.length?`<span>With ${esc(it.team.join(", "))}</span>`:""}</span></span><span class="pill ${s.c}">${s.l}</span></button>`;
 }
 function pendReq(t){
-  return `<button class="row" data-act="openreq" data-id="${t.id}"><span class="stripe"></span><span><span class="t">${esc(t.title)}</span><span class="meta"><span>${av(t.proposedBy)}${esc(nm(t.proposedBy))}</span><span class="age ${ageCls(t.createdAt)}">Waiting ${ago2(t.createdAt)}</span><span>Suggested time ${timeText(t)}</span></span></span><span class="pill rev">Awaiting approval</span></button>`;
+  const sa=sentAt(t),ck=clockOf(decOpen(t),Date.now());
+  return `<button class="row" data-act="openreq" data-id="${t.id}"><span class="stripe"></span><span><span class="t">${esc(t.title)}</span><span class="meta"><span>${av(t.proposedBy)}${esc(nm(t.proposedBy))}</span><span class="age ${ageCls(sa)}">Waiting ${ago2(sa)}</span>${ck?`<span class="age ${ck.late?"bad":ck.warn?"warn":""}">Respond: ${ck.short}</span>`:""}<span>Suggested time ${timeText(t)}</span></span></span><span class="pill rev">Awaiting approval</span></button>`;
 }
 function asmCell(a,u){
   if(u==="emp"){if(a&&a.empSigned)return `<span class="pill done">Submitted</span>`;return a&&Object.keys(a.self).length?`<span class="pill rev">Draft</span>`:`<span class="pill">Not started</span>`}
@@ -111,10 +110,10 @@ function asmCell(a,u){
 function reminderText(pm){
   const now=Date.now(),sl=sups(),ml=members();
   const lines=[`Pending items, ${fmtD(now)}`,""];
-  const reqs=pendingReqs().sort((a,b)=>a.createdAt-b.createdAt),subs=awaitingReview().sort((a,b)=>a.submittedAt-b.submittedAt);
+  const reqs=pendingReqs().sort((a,b)=>sentAt(a)-sentAt(b)),subs=awaitingReview().sort((a,b)=>a.submittedAt-b.submittedAt);
   if(reqs.length||subs.length){
     lines.push("For supervisors:");
-    reqs.forEach(r=>lines.push(`- Task request "${r.title}" from ${nm(r.proposedBy)} (waiting ${ago2(r.createdAt)})`));
+    reqs.forEach(r=>{const c=clockOf(decOpen(r),now);lines.push(`- Task request "${r.title}" from ${nm(r.proposedBy)} (waiting ${ago2(sentAt(r))}${c&&c.late?", overdue":""})`)});
     subs.forEach(i=>lines.push(`- Review "${i.title}" by ${nm(i.assignee)} (waiting ${ago2(i.submittedAt)})`));
     lines.push("");
   }
@@ -129,7 +128,7 @@ function reminderText(pm){
 }
 function pendingView(){
   const now=Date.now(),sl=sups(),pm=S.pmonth||curMonth();S.pmonth=pm;
-  const reqs=pendingReqs().sort((a,b)=>a.createdAt-b.createdAt),subs=awaitingReview().sort((a,b)=>a.submittedAt-b.submittedAt);
+  const reqs=pendingReqs().sort((a,b)=>sentAt(a)-sentAt(b)),subs=awaitingReview().sort((a,b)=>a.submittedAt-b.submittedAt);
   const open=db.items.filter(i=>(i.status==="in_progress"||i.status==="revision")&&!i.blocked).sort((a,b)=>a.deadlineAt-b.deadlineAt);
   const lateOpen=open.filter(i=>isLate(i,now)),revs=open.filter(i=>i.status==="revision"&&!isLate(i,now));
   const ml=members();
@@ -265,16 +264,57 @@ function settingsView(){
   <label class="sw"><input id="x_on" type="checkbox"${X.enabled?" checked":""}> Limit editing to the window</label>
   <div class="two"><label>Opens on day<input id="x_o" type="number" min="1" max="28" value="${X.open}"></label><label>Closes on day<input id="x_c" type="number" min="1" max="28" value="${X.close}"></label></div>
   <div class="err" id="xerr"></div><button class="btn primary" data-act="savewindow">Save window</button></div>
+  <div class="box"><h3>Supervisor response time</h3><p class="hint" style="margin:0">How many working days a supervisor has to approve, reject or delete a member's task request. Applies to requests sent from now on. Late answers are logged on the Supervisor responses tab; nothing is deducted yet.</p>
+  <div class="two"><label>Working days<input id="ap_d" type="number" min="1" max="30" value="${CFG.approval.days}"></label><span></span></div>
+  <div class="err" id="aperr"></div><button class="btn primary" data-act="saveapproval">Save response time</button></div>
   <div class="box"><h3>Backup</h3><p class="hint" style="margin:0">Downloads every table as one JSON file. Do this before big changes and at least once a month.</p><button class="btn" data-act="backup">Download full backup</button></div>`;
 }
 function binView(){
-  const b=db.bin,none=!binCount();
-  const row=(t,kind)=>`<div class="row static"><span class="stripe ${t.priority||""}"></span><span><span class="t">${esc(kind==="a"?monthLabel(t.month)+" assessment of "+nm(t.employee):t.title)}</span><span class="meta"><span>${kind==="t"?"Task":kind==="r"?"Request":"Assessment"}</span><span>Deleted ${fmtD(t.deletedAt)}${t.deletedBy?" by "+esc(nm(t.deletedBy)):""}</span></span></span>
-  <span class="bin-act"><button class="btn sm" data-act="restore" data-k="${kind}" data-id="${t.id}">Restore</button><button class="btn sm danger" data-act="purge" data-k="${kind}" data-id="${t.id}">Delete forever</button></span></div>`;
-  return `<p class="hint" style="margin-top:0">Deleted items stay here until you delete them forever. Only you can see this tab. Restoring puts the item back exactly as it was.</p>`+(none?'<div class="empty">The bin is empty.</div>':
-    (b.tasks.length?`<h2 class="sec">Tasks</h2><div class="list">${b.tasks.map(t=>row(t,"t")).join("")}</div>`:"")+
-    (b.requests.length?`<h2 class="sec">Requests</h2><div class="list">${b.requests.map(t=>row(t,"r")).join("")}</div>`:"")+
-    (b.assess.length?`<h2 class="sec">Assessments</h2><div class="list">${b.assess.map(t=>row(t,"a")).join("")}</div>`:""));
+  const b=db.bin,adm=isAdmin(),rej=rejectedReqs().sort((x,y)=>y.createdAt-x.createdAt),none=!binCount();
+  const row=(t,kind)=>`<div class="row static"><span class="stripe ${t.priority||""}"></span><span><span class="t">${esc(kind==="a"?monthLabel(t.month)+" assessment of "+nm(t.employee):t.title)}</span><span class="meta"><span>${kind==="t"?"Task":kind==="r"?"Request from "+esc(nm(t.proposedBy)):"Assessment"}</span><span>Deleted ${fmtD(t.deletedAt)}${t.deletedBy?" by "+esc(nm(t.deletedBy)):""}</span></span></span>
+  <span class="bin-act"><button class="btn sm" data-act="restore" data-k="${kind}" data-id="${t.id}">Restore</button>${adm?`<button class="btn sm danger" data-act="purge" data-k="${kind}" data-id="${t.id}">Delete forever</button>`:""}</span></div>`;
+  return `<p class="hint" style="margin-top:0">Rejected requests stay here with the reason. Deleted items can be restored exactly as they were${adm?", or deleted forever":""}.</p>`+(none?'<div class="empty">Nothing has been rejected or deleted.</div>':
+    (rej.length?`<h2 class="sec">Rejected requests</h2><div class="list">${rej.map(r=>requestRow(r,true)).join("")}</div>`:"")+
+    (b.requests.length?`<h2 class="sec">Deleted requests</h2><div class="list">${b.requests.map(t=>row(t,"r")).join("")}</div>`:"")+
+    (b.tasks.length?`<h2 class="sec">Deleted tasks</h2><div class="list">${b.tasks.map(t=>row(t,"t")).join("")}</div>`:"")+
+    (b.assess.length?`<h2 class="sec">Deleted assessments</h2><div class="list">${b.assess.map(t=>row(t,"a")).join("")}</div>`:""));
+}
+/* ----- Approvals and the supervisor response report ----- */
+function respStats(u){
+  const L=db.decisions.filter(d=>d.outcome&&d.decidedBy===u),late=L.filter(d=>d.late).length;
+  return{n:L.length,late,ok:L.length-late,avg:L.length?L.reduce((a,d)=>a+Math.max(0,workDiff(d.submittedAt,d.decidedAt)),0)/L.length:null};
+}
+function approvalsView(){
+  const pend=pendingReqs().sort((a,b)=>sentAt(a)-sentAt(b));
+  let h=`<p class="hint" style="margin-top:0">Answer every request within ${CFG.approval.days} working days: approve it (you can edit it first), reject it with a reason, or delete it. Late answers are logged.</p>`;
+  if(!isAdmin()){const st=respStats(S.user);h+=`<div class="msg">Your answers so far: ${st.n?`${st.n} answered, ${st.ok} on time, <b>${st.late} late</b>. Average ${f1(st.avg)} working days.`:"none yet."}</div>`}
+  if(!pend.length)return h+'<div class="empty">No requests are waiting. Tasks that members suggest appear here.</div>';
+  return h+`<h2 class="sec" style="margin-top:0">Waiting for a decision, oldest first</h2>
+  <div class="bar bulk"><label class="sw"><input type="checkbox" id="bkall"> Select all</label><label class="inl">Priority<select id="bkp">${Object.keys(CFG.priority).map(p=>`<option value="${p}"${p==="medium"?" selected":""}>${prioLabel(p)}</option>`).join("")}</select></label><button class="btn primary" data-act="bulkapprove">Approve selected as sent</button></div>
+  <p class="hint" style="margin:0 0 8px">Approve as sent gives each task to the person who suggested it, with the time they asked for and no quality score.</p>
+  <div class="list">${pend.map(r=>`<div class="rrow"><input type="checkbox" class="bk" value="${r.id}" aria-label="Select ${esc(r.title)}">${requestRow(r,true)}</div>`).join("")}</div>`;
+}
+function responsesView(){
+  const now=Date.now(),open=db.decisions.filter(d=>!d.outcome),sl=[];
+  db.teams.forEach(tm=>Object.entries(CFG.users).filter(([,u])=>u.role==="supervisor"&&u.team===tm.id).sort((a,b)=>a[1].name.localeCompare(b[1].name)).forEach(([u,x])=>sl.push({tm,u,x,st:respStats(u)})));
+  const byTeam=db.teams.map(tm=>{const done=db.decisions.filter(d=>d.teamId===tm.id&&d.outcome),w=open.filter(d=>d.teamId===tm.id);
+    return{tm,done:done.length,late:done.filter(d=>d.late).length,adm:done.filter(d=>d.byAdmin).length,w:w.length,ov:w.filter(d=>now>d.respondBy).length}});
+  const probs=db.decisions.filter(d=>d.outcome?d.late:now>d.respondBy).sort((a,b)=>b.respondBy-a.respondBy).slice(0,40);
+  const tn=id=>(db.teams.find(t=>t.id===id)||{}).name||"";
+  return `<p class="hint" style="margin-top:0">A request is late when a supervisor answers (approves, rejects or deletes) after the ${CFG.approval.days}th working day, or has not answered by then. Nothing is deducted yet; this is the record for later. Change the number of days in Settings.</p>
+  <h2 class="sec" style="margin-top:0">By supervisor</h2>
+  <div class="tblwrap"><table class="team rcards"><thead><tr><th>Supervisor</th><th>Team</th><th>Answered</th><th>On time</th><th>Late</th><th>Average working days</th></tr></thead><tbody>${sl.length?sl.map(r=>`<tr><td data-l="Supervisor"><b>${esc(r.x.name)}</b></td><td data-l="Team">${esc(r.tm.name)}</td><td data-l="Answered">${r.st.n}</td><td data-l="On time">${r.st.ok}</td><td data-l="Late">${r.st.late?`<b class="bad-t">${r.st.late}</b>`:0}</td><td data-l="Average">${r.st.n?f1(r.st.avg):"n/a"}</td></tr>`).join(""):'<tr><td colspan="6">No supervisors.</td></tr>'}</tbody></table></div>
+  <h2 class="sec">By team</h2>
+  <div class="tblwrap"><table class="team rcards"><thead><tr><th>Team</th><th>Answered</th><th>Late</th><th>Answered by superadmin</th><th>Waiting now</th><th>Overdue now</th></tr></thead><tbody>${byTeam.map(r=>`<tr><td data-l="Team"><b>${esc(r.tm.name)}</b></td><td data-l="Answered">${r.done}</td><td data-l="Late">${r.late?`<b class="bad-t">${r.late}</b>`:0}</td><td data-l="By superadmin">${r.adm}</td><td data-l="Waiting">${r.w}</td><td data-l="Overdue">${r.ov?`<b class="bad-t">${r.ov}</b>`:0}</td></tr>`).join("")}</tbody></table></div>
+  <h2 class="sec">Late and overdue requests</h2>
+  ${probs.length?`<div class="tblwrap"><table class="team rcards"><thead><tr><th>Request</th><th>Team</th><th>Sent</th><th>Respond by</th><th>Answered</th></tr></thead><tbody>${probs.map(d=>`<tr><td data-l="Request">${esc(db.taskTitle[d.taskId]||"Deleted request")}</td><td data-l="Team">${esc(tn(d.teamId))}</td><td data-l="Sent">${fmtDT(d.submittedAt)}</td><td data-l="Respond by">${fmtDT(d.respondBy)}</td><td data-l="Answered">${d.outcome?fmtDT(d.decidedAt)+" by "+esc(d.byAdmin?"superadmin":nm(d.decidedBy)):'<b class="bad-t">Still waiting</b>'}</td></tr>`).join("")}</tbody></table></div>`:'<div class="empty">No late or overdue requests.</div>'}
+  <div class="bar"><button class="btn" data-act="csvdec">Download response log (CSV)</button></div>`;
+}
+function decCsv(){
+  const rows=[["Team","Request","Sent by","Round","Sent at","Respond by","Answered at","Answered by","Outcome","Late","Reason"]];
+  const tn=id=>(db.teams.find(t=>t.id===id)||{}).name||"";
+  db.decisions.forEach(d=>rows.push([tn(d.teamId),db.taskTitle[d.taskId]||"",nm(d.proposer),d.round,fmtDT(d.submittedAt),fmtDT(d.respondBy),d.decidedAt?fmtDT(d.decidedAt):"",d.outcome?(d.byAdmin?"Superadmin":nm(d.decidedBy)):"",d.outcome||"waiting",d.outcome?(d.late?"yes":"no"):(Date.now()>d.respondBy?"overdue":""),d.reason]));
+  return "\ufeff"+rows.map(r=>r.map(csvCell).join(",")).join("\r\n");
 }
 /* ===== Member views ===== */
 function memView(){
@@ -344,15 +384,28 @@ function requestForm(){
   <label for="ru2">Unit<select id="ru2">${unitOpts("days")}</select></label></div>
   <div class="err" id="rqerr"></div><button class="btn primary" type="submit">Send to supervisors</button></form>`;
 }
+const CHG={title:"Title",description:"Description",amount:"Time",unit:"Unit"};
+const chgText=c=>c?Object.entries(c).map(([k,v])=>`<br>${CHG[k]||k}: ${esc(v.from===""?"(empty)":String(v.from))} → ${esc(v.to===""?"(empty)":String(v.to))}`).join(""):"";
+const approvalNote=t=>{const d=decsOf(t).filter(x=>x.outcome==="approved"&&x.changes).pop();return d?`<div class="msg"><b>Your supervisor edited this task when approving it:</b>${chgText(d.changes)}</div>`:""};
+function decHistory(t){
+  const L=decsOf(t);if(!L.length)return "";
+  return `<div class="box"><h3>History</h3>`+L.map(d=>{
+    const who=d.byAdmin?"the superadmin":nm(d.decidedBy);
+    const what=d.outcome==="approved"?"Approved by "+who:d.outcome==="rejected"?"Rejected by "+who:d.outcome==="deleted"?"Deleted by "+who:"Waiting for a decision";
+    return `<div class="msg"><b>Round ${d.round}</b>: sent ${fmtDT(d.submittedAt)}. ${what}${d.decidedAt?" on "+fmtDT(d.decidedAt)+(d.late?" (late)":" (on time)"):""}.${d.reason?`<br>Reason: ${esc(d.reason)}`:""}${chgText(d.changes)}</div>`}).join("")+`</div>`;
+}
+const delReqBox=t=>`<div class="box"><h3>Delete</h3><p class="hint" style="margin:0">Moves the request to Rejected and deleted. You can restore it later.</p><button class="btn danger" data-act="bintask" data-id="${t.id}">Delete request</button></div>`;
 function proposalDetail(t){
-  const sup=isSup(),declined=t.proposal==="declined";
-  const pill=declined?'<span class="pill late">Declined</span>':'<span class="pill rev">Awaiting approval</span>';
+  const sup=isSup(),declined=t.proposal==="declined",ck=declined?null:clockOf(decOpen(t),Date.now());
+  const pill=declined?'<span class="pill late">Rejected</span>':'<span class="pill rev">Awaiting approval</span>';
   let h=head(t.title,pill)+`<p style="margin:0">${esc(t.desc)||'<span class="hint">No description.</span>'}</p>
-  <dl class="kv"><dt>Requested by</dt><dd>${esc(nm(t.proposedBy))}</dd><dt>Suggested time</dt><dd>${timeText(t)}</dd></dl>`;
-  if(declined)h+=`<div class="msg"><b>Supervisor:</b> ${esc(t.declineReason)||"No reason given."}</div>`;
-  if(isAdmin()&&declined)h+=`<div class="box"><h3>Override</h3><p class="hint" style="margin:0">You can approve this request below, or put it back to pending so a supervisor decides again.</p><button class="btn" data-act="reopenreq" data-id="${t.id}">Put back to pending</button></div>`;
-  if(sup&&(!declined||isAdmin())){
+  <dl class="kv"><dt>Requested by</dt><dd>${esc(nm(t.proposedBy))}</dd><dt>Suggested time</dt><dd>${timeText(t)}</dd>${ck?`<dt>Response due</dt><dd>${ck.late?`<b class="bad-t">${esc(ck.long)}</b>`:esc(ck.long)}</dd>`:""}</dl>`;
+  if(declined)h+=`<div class="msg"><b>Rejected:</b> ${esc(t.declineReason)||"No reason given."}</div>`;
+  if(sup&&!declined){
     h+=`<form id="apprForm" data-id="${t.id}" style="display:grid;gap:12px" class="box"><h3>Approve and assign</h3>
+    <p class="hint" style="margin:0">You can edit the title, description and time before approving. The member is shown what you changed.</p>
+    <label for="at">Title<input id="at" type="text" value="${esc(t.title)}" required></label>
+    <label for="ad">Description<textarea id="ad">${esc(t.desc)}</textarea></label>
     <div class="two"><label for="ap">Priority<select id="ap">${Object.keys(CFG.priority).map(p=>`<option value="${p}"${p==="medium"?" selected":""}>${prioLabel(p)}</option>`).join("")}</select></label>
     <label for="an">Time allowed<input id="an" type="number" min="1" step="1" value="${t.amount}" required></label></div>
     <label for="au">Unit<select id="au">${unitOpts(t.unit)}</select></label>
@@ -360,14 +413,20 @@ function proposalDetail(t){
     <label class="sw" for="aq"><input id="aq" type="checkbox"> Score quality on this task</label>
     ${afterBoxes()}
     <div class="err" id="aerr"></div><button class="btn primary" type="submit">Approve and assign</button></form>
-    ${declined?"":`<div class="box"><h3>Decline</h3><label for="dr">Reason for the member<textarea id="dr"></textarea></label><div class="err" id="derr"></div><button class="btn danger" data-act="decline" data-id="${t.id}">Decline request</button></div>`}`;
-    if(isAdmin())h+=`<div class="box"><h3>Delete</h3><p class="hint" style="margin:0">Moves the request to the bin. You can restore it later.</p><button class="btn danger" data-act="bintask" data-id="${t.id}">Move to bin</button></div>`;
-  }else if(!sup&&!declined){
-    h+=`<div class="box"><h3>Waiting for a supervisor</h3><p class="hint" style="margin:0">You will see this task under Current once it is approved.</p></div><button class="btn danger" data-act="withdraw" data-id="${t.id}">Withdraw request</button>`;
-  }else if(!sup&&declined){
-    h+=`<button class="btn danger" data-act="withdraw" data-id="${t.id}">Remove from my list</button>`;
+    <div class="box"><h3>Reject</h3><label for="dr">Reason for the member<textarea id="dr"></textarea></label><div class="err" id="derr"></div><button class="btn danger" data-act="decline" data-id="${t.id}">Reject request</button></div>`+delReqBox(t);
+  }else if(sup){
+    h+=`<div class="box"><h3>Put back to pending</h3><p class="hint" style="margin:0">The request returns to Approvals and a new ${CFG.approval.days}-working-day response clock starts.</p><button class="btn" data-act="reopenreq" data-id="${t.id}">Put back to pending</button></div>`+delReqBox(t);
+  }else if(!declined){
+    h+=`<div class="box"><h3>Waiting for your supervisor</h3><p class="hint" style="margin:0">You will see this task under Current once it is approved. Your supervisor can approve it, change it first, or reject it with a reason.</p></div><button class="btn danger" data-act="withdraw" data-id="${t.id}">Withdraw request</button>`;
+  }else{
+    h+=`<form id="resendForm" data-id="${t.id}" class="box" style="display:grid;gap:12px"><h3>Revise and send again</h3><p class="hint" style="margin:0">Change the request using the reason above and send it again. A new response clock starts.</p>
+    <label for="sr_t">Title<input id="sr_t" type="text" value="${esc(t.title)}" required></label>
+    <label for="sr_d">Description<textarea id="sr_d">${esc(t.desc)}</textarea></label>
+    <div class="two"><label for="sr_n">Time needed<input id="sr_n" type="number" min="1" step="1" value="${t.amount}" required></label><label for="sr_u">Unit<select id="sr_u">${unitOpts(t.unit)}</select></label></div>
+    <div class="err" id="srerr"></div><button class="btn primary" type="submit">Send again</button></form>
+    <button class="btn danger" data-act="hidereq" data-id="${t.id}">Remove from my list</button>`;
   }
-  return h;
+  return h+decHistory(t);
 }
 const submitBox=it=>`<div class="box"><h3>${it.status==="revision"?"Submit again":"Submit for review"}</h3><label for="sn_${it.id}">Note to supervisors (optional)<textarea id="sn_${it.id}"></textarea></label><button class="btn primary" data-act="submit" data-id="${it.id}">Submit for review</button></div>`;
 const STATUSES=[["in_progress","In progress"],["submitted","Awaiting review"],["revision","Revision requested"],["completed","Completed (full credit)"],["partial","Partially done (half credit)"]];
@@ -435,6 +494,7 @@ function taskDetail(t){
   const team=sup?"":(its[0]&&its[0].team.length?`<dt>Shared with</dt><dd>${esc(its[0].team.join(", "))}</dd>`:"");
   let h=head(t.title,`<span class="pill ${s.c}">${s.l}</span>`)+`<p style="margin:0">${esc(t.desc)||'<span class="hint">No description.</span>'}</p>
   <dl class="kv">${sup?`<dt>Assigned to</dt><dd>${esc(t.items.map(i=>nm(i.assignee)).join(", "))}</dd>`:""}${team}<dt>Priority</dt><dd>${prioLabel(t.priority)} (weight)</dd><dt>Time allowed</dt><dd>${timeText(t)}</dd>${t.after.length?`<dt>Starts after</dt><dd>${esc(t.after.map(p=>p.title+(p.done?" (done)":"")).join(", "))}</dd>`:""}${(t.recurrenceId||db.recurrences.some(x=>x.templateId===t.id))?(()=>{const r=db.recurrences.find(x=>x.id===t.recurrenceId||x.templateId===t.id);return r?`<dt>Repeats</dt><dd>Every ${r.every} ${r.unit}${r.active?"":" (stopped)"}</dd>`:""})():""}${t.proposedBy?`<dt>Requested by</dt><dd>${esc(nm(t.proposedBy))}</dd>`:""}${t.createdBy?`<dt>Created by</dt><dd>${esc(nm(t.createdBy))}</dd>`:""}</dl>`;
+  if(!sup)h+=approvalNote(t);
   its.forEach(it=>h+=itemSection(t,it,sup,sup&&its.length>1||sup));
   if(admin){
     const free=members().filter(([u])=>!t.items.some(i=>i.assignee===u));

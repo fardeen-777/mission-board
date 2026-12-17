@@ -184,6 +184,8 @@ button.msg.rem{display:block;width:100%;text-align:left;cursor:pointer;border-to
 .msg.rest{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .tag{display:inline-block;font-size:11px;font-weight:700;padding:1px 7px;border-radius:6px;background:var(--tint);color:var(--text2);vertical-align:middle}
 .tag.warn{background:color-mix(in srgb,var(--warn) 18%,transparent);color:var(--warn)}
+.rrow{display:grid;grid-template-columns:auto 1fr;gap:10px;align-items:center}.rrow .bk{width:18px;height:18px;margin:0 0 0 2px}.bulk{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-bottom:8px}.bulk .inl{display:flex;gap:8px;align-items:center}.bulk select{width:auto}
+.bad-t{color:var(--bad)}.teamsel{display:grid;gap:4px;margin:0 8px 12px;font-size:12px;color:#fff}.teamsel select{background:var(--side-on);color:#fff;border:1px solid var(--side-on);border-radius:8px;padding:7px 8px}
 .age{color:var(--text2)}.age.warn{color:var(--warn);font-weight:700}.age.bad{color:var(--bad);font-weight:700}
 .subtabs.wrap{flex-wrap:wrap}
 .sortb{background:none;border:0;padding:0;font:inherit;font-weight:700;color:inherit;cursor:pointer;white-space:nowrap}.sortb:hover{color:var(--accent)}
@@ -261,7 +263,8 @@ const CFG={
   users:{},
   work:{on:true,weekend:[5,6],start:8,end:17,lunchStart:13,lunchHours:1,holidays:[],holidaySet:{}},
   monthly:{enabled:false,tasks:50,soft:50},
-  window:{enabled:false,open:1,close:7}
+  window:{enabled:false,open:1,close:7},
+  approval:{days:3}
 };
 const HOUR=36e5,DAY=864e5;
 const UNIT={hours:HOUR,days:DAY,weeks:7*DAY,months:30*DAY};
@@ -313,6 +316,7 @@ function applySettings(rows){
     if(r.key==="work"){const w={...CFG.work,...r.value};w.holidays=r.value.holidays||[];w.holidaySet=Object.fromEntries(w.holidays.map(h=>[h.d,h.n||"Holiday"]));CFG.work=w}
     if(r.key==="monthly")CFG.monthly={...CFG.monthly,...r.value};
     if(r.key==="window")CFG.window={...CFG.window,...r.value};
+    if(r.key==="approval")CFG.approval={...CFG.approval,...r.value};
   });
 }
 const fmtDT=t=>new Date(t).toLocaleString([],{day:"numeric",month:"short",year:"numeric",hour:"numeric",minute:"2-digit"});
@@ -522,7 +526,8 @@ const ck=r=>{if(r.error)throw new Error(r.error.message);return r.data};
 const iso=t=>new Date(t).toISOString();
 const todayStr=()=>{const d=new Date();return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0")};
 const newId=()=>(crypto.randomUUID?crypto.randomUUID():"xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g,c=>{const r=Math.random()*16|0;return(c==="x"?r:(r&3|8)).toString(16)}));
-const sups=()=>Object.entries(CFG.users).filter(([,u])=>u.role==="supervisor").sort((a,b)=>a[1].name.localeCompare(b[1].name));
+let VT=null; // the team being shown: your own team, or the one the superadmin switched to
+const sups=()=>Object.entries(CFG.users).filter(([,u])=>u.role==="supervisor"&&u.team===VT).sort((a,b)=>a[1].name.localeCompare(b[1].name));
 const mailOf=u=>u.trim().toLowerCase().replace(/[^a-z0-9._-]/g,"_")+EMAIL_DOMAIN;
 const dstr=x=>x?String(x).slice(0,10):"";
 
@@ -539,7 +544,7 @@ const api={
   },
   async logout(){await sb.auth.signOut();ME=null},
   async loadAll(){
-    const [pr,tk,as,rt,ms,ex,tm,am,ar,st,fb,rs,pq,rc]=await Promise.all([
+    const [pr,tk,as,rt,ms,ex,tm,am,ar,st,fb,rs,pq,rc,tr,dr]=await Promise.all([
       sb.from("profiles").select("*"),
       sb.from("tasks").select("*"),
       sb.from("task_assignments").select("*"),
@@ -553,19 +558,27 @@ const api={
       sb.from("assessment_feedback").select("*"),
       sb.rpc("rating_status"),
       sb.rpc("task_prereqs"),
-      sb.from("task_recurrences").select("*")
+      sb.from("task_recurrences").select("*"),
+      sb.from("teams").select("*"),
+      sb.from("task_decisions").select("*")
     ]);
-    const profiles=ck(pr),tasks=ck(tk),asg=ck(as),ratings=ck(rt),msgs=ck(ms),exts=ck(ex),team=ck(tm)||[],amRows=ck(am)||[],arRows=ck(ar)||[],fbRows=ck(fb)||[],stRows=ck(rs)||[],pqRows=ck(pq)||[],rcRows=ck(rc)||[];
+    const profiles=ck(pr),tasks=ck(tk),asg=ck(as),ratings=ck(rt),msgs=ck(ms),exts=ck(ex),team=ck(tm)||[],amRows=ck(am)||[],arRows=ck(ar)||[],fbRows=ck(fb)||[],stRows=ck(rs)||[],pqRows=ck(pq)||[],rcRows=ck(rc)||[],teamRows=ck(tr)||[],decRows=ck(dr)||[];
     applySettings(ck(st)||[]);
     CFG.users={};
     for(const k in uidName)delete uidName[k];
-    profiles.forEach(p=>{CFG.users[p.username]={id:p.id,name:p.full_name,role:p.role,member:!!p.is_member,designation:p.designation||"",staffId:p.staff_id||p.username,pwChanged:!!p.pw_changed};uidName[p.id]=p.username});
+    profiles.forEach(p=>{CFG.users[p.username]={id:p.id,name:p.full_name,role:p.role,member:!!p.is_member,designation:p.designation||"",staffId:p.staff_id||p.username,pwChanged:!!p.pw_changed,team:p.team_id||null};uidName[p.id]=p.username});
     const me=profiles.find(p=>p.id===ME.id);
     if(!me)throw new Error("No profile found for this account. Ask the administrator to check your account.");
     ME.username=me.username;ME.pwChanged=!!me.pw_changed;
     const admin=me.role==="superadmin";
+    db.teams=teamRows.sort((a,b)=>a.name.localeCompare(b.name));
+    VT=admin&&S.team&&db.teams.some(t=>t.id===S.team)?S.team:me.team_id;
+    if(admin)S.team=VT;
+    const teamName=(db.teams.find(t=>t.id===VT)||{}).name||"";
+    ME.team=VT;ME.teamName=teamName;
     const tById={};
-    const all=tasks.map(t=>{const o={id:t.id,title:t.title,desc:t.description,priority:t.priority,amount:t.amount,unit:t.unit,
+    db.taskTitle=Object.fromEntries(tasks.map(t=>[t.id,t.title]));
+    const all=tasks.filter(t=>!t.team_id||t.team_id===VT).map(t=>{const o={id:t.id,teamId:t.team_id||null,proposed:t.proposed||null,hidden:!!t.proposer_hidden,title:t.title,desc:t.description,priority:t.priority,amount:t.amount,unit:t.unit,
       createdBy:t.created_by?(uidName[t.created_by]||"?"):null,proposedBy:t.proposed_by?(uidName[t.proposed_by]||"?"):null,proposal:t.proposal,
       declineReason:t.decline_reason||"",createdAt:Date.parse(t.created_at),deletedAt:t.deleted_at?Date.parse(t.deleted_at):null,
       deletedBy:t.deleted_by?(uidName[t.deleted_by]||"?"):null,recurrenceId:t.recurrence_id||null,
@@ -585,7 +598,7 @@ const api={
     const live=all.filter(t=>!t.deletedAt);
     db.tasks=live.filter(t=>t.proposal==="approved");
     db.items=db.tasks.flatMap(t=>t.items);
-    db.requests=live.filter(t=>t.proposal!=="approved").sort((a,b)=>b.createdAt-a.createdAt);
+    db.requests=live.filter(t=>t.proposal!=="approved"&&!(t.hidden&&me.role==="member")).sort((a,b)=>b.createdAt-a.createdAt);
     db.allTasks=all.filter(t=>t.proposal==="approved");   // includes deleted (administrator only receives these)
     const mkA=a=>{
       const sp={},stat={},fb=fbRows.find(f=>f.assessment_id===a.id)||{};
@@ -597,11 +610,14 @@ const api={
         self:a.self_scores||{},sups:sp,stat,allSigned,b:[a.b1||"",a.b2||"",a.b3||""],c:[fb.c1||"",fb.c2||"",fb.c3||"",fb.c4||""],cBy:fb.c_by?(uidName[fb.c_by]||""):"",
         empSigned:a.emp_signed_at?Date.parse(a.emp_signed_at):null,deletedAt:a.deleted_at?Date.parse(a.deleted_at):null,deletedBy:a.deleted_by?(uidName[a.deleted_by]||""):""};
     };
-    const allA=amRows.map(mkA);
+    const teamOf=id=>(profiles.find(p=>p.id===id)||{}).team_id;
+    const allA=amRows.filter(a=>teamOf(a.employee_id)===VT).map(mkA);
     db.assess=allA.filter(a=>!a.deletedAt);
     db.bin={tasks:all.filter(t=>t.deletedAt&&t.proposal==="approved"),requests:all.filter(t=>t.deletedAt&&t.proposal!=="approved"),assess:allA.filter(a=>a.deletedAt)};
     db.activity=[];
-    db.recurrences=rcRows.map(r=>({id:r.id,templateId:r.template_task,every:r.every,unit:r.unit,nextOn:dstr(r.next_on),endsOn:dstr(r.ends_on),active:!!r.active}));
+    db.recurrences=rcRows.filter(r=>tById[r.template_task]).map(r=>({id:r.id,templateId:r.template_task,every:r.every,unit:r.unit,nextOn:dstr(r.next_on),endsOn:dstr(r.ends_on),active:!!r.active}));
+    db.decisions=decRows.map(d=>({id:d.id,taskId:d.task_id,teamId:d.team_id,proposer:uidName[d.proposer]||"",round:d.round,submittedAt:Date.parse(d.submitted_at),respondBy:Date.parse(d.respond_by),
+      decidedAt:d.decided_at?Date.parse(d.decided_at):null,decidedBy:d.decided_by?(uidName[d.decided_by]||""):"",outcome:d.outcome||null,reason:d.reason||"",changes:d.changes||null,late:d.late,byAdmin:!!d.by_admin})).sort((a,b)=>a.id-b.id);
     if(admin){
       const lg=await sb.from("activity_log").select("*").order("id",{ascending:false}).limit(1500);
       db.activity=(ck(lg)||[]).map(r=>({id:r.id,at:Date.parse(r.at),actor:r.actor_name,action:r.action,entity:r.entity,taskId:r.task_id,assignmentId:r.assignment_id,
@@ -619,7 +635,7 @@ const api={
   },
   async createTask(t){
     const id=newId();
-    ck(await sb.from("tasks").insert({id,title:t.title,description:t.desc,created_by:ME.id,priority:t.priority,amount:t.amount,unit:t.unit,recurrence_id:t.recurrenceId||null}));
+    ck(await sb.from("tasks").insert({id,title:t.title,description:t.desc,created_by:ME.id,team_id:VT,priority:t.priority,amount:t.amount,unit:t.unit,recurrence_id:t.recurrenceId||null}));
     const after=t.after||[];
     if(after.length)ck(await sb.from("task_deps").insert(after.map(d=>({task_id:id,depends_on:d}))));
     const blocked=after.some(d=>{const x=db.allTasks.find(z=>z.id===d);return x&&!(x.items.length&&x.items.every(isAccepted))});
@@ -658,7 +674,7 @@ const api={
       const won=ck(await sb.rpc("claim_recurrence",{p_id:r.id,p_next:next}));
       if(!won)continue;
       const id=newId();
-      ck(await sb.from("tasks").insert({id,title:tpl.title,description:tpl.desc,created_by:ME.id,priority:tpl.priority,amount:tpl.amount,unit:tpl.unit,recurrence_id:r.id}));
+      ck(await sb.from("tasks").insert({id,title:tpl.title,description:tpl.desc,created_by:ME.id,team_id:tpl.teamId||VT,priority:tpl.priority,amount:tpl.amount,unit:tpl.unit,recurrence_id:r.id}));
       await api._assign(id,tpl.items.map(i=>i.assignee),tpl.items[0]?tpl.items[0].qualityOn:false,tpl.amount,tpl.unit,false);
       made++;
     }
@@ -672,7 +688,7 @@ const api={
   async saveSetting(key,value){ck(await sb.from("app_settings").upsert({key,value,updated_at:iso(Date.now()),updated_by:ME.id}))},
   async exportAll(){
     const out={exportedAt:new Date().toISOString(),by:ME.username};
-    for(const tb of["profiles","tasks","task_assignments","quality_ratings","task_messages","task_extensions","task_deps","task_recurrences","assessments","assessment_ratings","assessment_feedback","app_settings","activity_log"]){
+    for(const tb of["teams","task_decisions","profiles","tasks","task_assignments","quality_ratings","task_messages","task_extensions","task_deps","task_recurrences","assessments","assessment_ratings","assessment_feedback","app_settings","activity_log"]){
       const r=await sb.from(tb).select("*");out[tb]=r.error?{error:r.error.message}:r.data;
     }
     return out;
@@ -682,13 +698,15 @@ const api={
   },
   async withdraw(taskId){ck(await sb.from("tasks").delete().eq("id",taskId))},
   async approve(task,f){
-    ck(await sb.from("tasks").update({priority:f.priority,amount:f.amount,unit:f.unit,proposal:"approved",created_by:ME.id,decline_reason:""}).eq("id",task.id));
+    ck(await sb.rpc("decide_task",{p_task:task.id,p_outcome:"approved",p_title:f.title||null,p_desc:f.desc===undefined?null:f.desc,p_priority:f.priority,p_amount:f.amount,p_unit:f.unit,p_reason:""}));
     const after=f.after||[];
     if(after.length)ck(await sb.from("task_deps").insert(after.map(d=>({task_id:task.id,depends_on:d}))));
     const blocked=after.some(d=>{const x=db.allTasks.find(z=>z.id===d);return x&&!(x.items.length&&x.items.every(isAccepted))});
     await api._assign(task.id,f.assignees,f.qualityOn,f.amount,f.unit,blocked);
   },
-  async decline(task,reason){ck(await sb.from("tasks").update({proposal:"declined",decline_reason:reason}).eq("id",task.id))},
+  async decline(task,reason){ck(await sb.rpc("decide_task",{p_task:task.id,p_outcome:"rejected",p_reason:reason}))},
+  async resubmit(task,t){ck(await sb.rpc("resubmit_task",{p_task:task.id,p_title:t.title,p_desc:t.desc,p_amount:t.amount,p_unit:t.unit}))},
+  async hideRequest(id){ck(await sb.rpc("hide_request",{p_task:id}))},
   async submit(id,note){ck(await sb.rpc("submit_assignment",{p_assignment:id,p_note:note||""}))},
   async accept(id,res,q,ratings){
     if(q){
@@ -728,8 +746,8 @@ const api={
   /* ----- Administrator ----- */
   async updateTask(id,f){ck(await sb.from("tasks").update(f).eq("id",id))},
   async updateItem(id,f){ck(await sb.from("task_assignments").update(f).eq("id",id))},
-  async binTask(id){ck(await sb.from("tasks").update({deleted_at:iso(Date.now()),deleted_by:ME.id}).eq("id",id))},
-  async restoreTask(id){ck(await sb.from("tasks").update({deleted_at:null,deleted_by:null}).eq("id",id))},
+  async binTask(id){ck(await sb.rpc("trash_task",{p_task:id}))},
+  async restoreTask(id){ck(await sb.rpc("restore_task",{p_task:id}))},
   async purgeTask(id){ck(await sb.from("tasks").delete().eq("id",id))},
   async resetTask(id,restart,amount,unit){
     ck(await sb.rpc("admin_reset_task",{p_task:id,p_new_deadline:restart?iso(calcDeadline(Date.now(),amount,unit)):null}));
@@ -745,7 +763,7 @@ const api={
     if(res==="completed"||res==="partial"){upd.reviewed_at=iso(Date.now());if(!it.submittedAt)upd.submitted_at=iso(Date.now())}
     ck(await sb.from("task_assignments").update(upd).eq("id",it.id));
   },
-  async reopenRequest(id){ck(await sb.from("tasks").update({proposal:"pending",decline_reason:""}).eq("id",id))},
+  async reopenRequest(id){ck(await sb.rpc("reopen_request",{p_task:id}))},
   async binAssess(id){ck(await sb.from("assessments").update({deleted_at:iso(Date.now()),deleted_by:ME.id}).eq("id",id))},
   async restoreAssess(id){ck(await sb.from("assessments").update({deleted_at:null,deleted_by:null}).eq("id",id))},
   async purgeAssess(id){ck(await sb.from("assessments").delete().eq("id",id))},
@@ -766,14 +784,14 @@ function addPeriod(ymd,every,unit){
 </script>
 <script>
 /* ===== State and helpers ===== */
-let db={tasks:[],items:[],requests:[],assess:[],allTasks:[],bin:{tasks:[],requests:[],assess:[]},activity:[],recurrences:[]};
+let db={tasks:[],items:[],requests:[],assess:[],allTasks:[],bin:{tasks:[],requests:[],assess:[]},activity:[],recurrences:[],decisions:[],teams:[],taskTitle:{}};
 let S={user:null,tab:"tasks",member:null,msub:"tasks",amonth:null,pmonth:null,hist:null,hq:"",af:"all",aq:"",draft:null,dirty:false,drawer:null,err:"",booting:true,banner:"",astep:"a",info:{},tq:"",tsort:{k:"name",dir:1},tf:"all",tmonth:null,oview:null,restore:null};
 const $app=document.getElementById("app");
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const taskById=id=>db.tasks.find(t=>t.id===id)||db.requests.find(t=>t.id===id);
 const itemById=id=>db.items.find(i=>i.id===id);
 const myItem=taskId=>db.items.find(i=>i.taskId===taskId&&i.assignee===S.user);
-const members=()=>Object.entries(CFG.users).filter(([,u])=>u.member).sort((a,b)=>a[1].name.localeCompare(b[1].name));
+const members=()=>Object.entries(CFG.users).filter(([,u])=>u.member&&u.team===VT).sort((a,b)=>a[1].name.localeCompare(b[1].name));
 const nm=u=>CFG.users[u]?CFG.users[u].name:u;
 const isSup=()=>S.user&&CFG.users[S.user]&&(CFG.users[S.user].role==="supervisor"||CFG.users[S.user].role==="superadmin");
 const isAdmin=()=>S.user&&CFG.users[S.user]&&CFG.users[S.user].role==="superadmin";
@@ -788,6 +806,19 @@ const pips=v=>`<div class="pips" aria-hidden="true">`+[1,2,3,4,5,6].map(i=>`<spa
 let NAV="";
 const prioLabel=p=>p[0].toUpperCase()+p.slice(1)+" · "+CFG.priority[p];
 const timeText=t=>`${t.amount} ${t.unit}`;
+const ownTeam=()=>!!S.user&&!!CFG.users[S.user]&&CFG.users[S.user].team===VT;
+/* Supervisor response clock: every request has a "respond by" time set by the database (working days). */
+const dayShort=ms=>new Date(ms).toLocaleDateString([],{weekday:"short",day:"numeric",month:"short"});
+const decsOf=t=>db.decisions.filter(d=>d.taskId===t.id);
+const decOpen=t=>{for(let i=db.decisions.length-1;i>=0;i--){const d=db.decisions[i];if(d.taskId===t.id&&!d.outcome)return d}return null};
+const sentAt=t=>{const d=decOpen(t);return d?d.submittedAt:t.createdAt};
+function clockOf(d,now){
+  if(!d)return null;
+  if(now>d.respondBy){const n=workDiff(d.respondBy,now);return{late:true,warn:false,short:"Overdue",long:"Overdue"+(n>0?" by "+n+" working day"+(n>1?"s":""):"")+", was due "+dayShort(d.respondBy)}}
+  const n=workDiff(now,d.respondBy);
+  return{late:false,warn:n<=1,short:n===0?"due today":n+" working day"+(n>1?"s":"")+" left",long:"Respond by "+dayShort(d.respondBy)+(n===0?" (today)":" ("+n+" working day"+(n>1?"s":"")+" left)")};
+}
+const teamSwitch=()=>isAdmin()&&db.teams.length>1?`<label class="teamsel" for="teamsel">Team<select id="teamsel">${db.teams.map(t=>`<option value="${t.id}"${t.id===VT?" selected":""}>${esc(t.name)}</option>`).join("")}</select></label>`:"";
 const ago2=t=>{const d=Math.floor((Date.now()-t)/864e5);return d<1?"today":d===1?"1 day":d+" days"};
 
 function stateOf(t,now){
@@ -823,9 +854,12 @@ function taskRow(t){
   <span class="pill ${s.c}">${s.l}</span></button>`;
 }
 function requestRow(t,showWho){
-  const st=t.proposal==="declined"?{l:"Declined",c:"late"}:{l:"Awaiting approval",c:"rev"};
+  const declined=t.proposal==="declined",st=declined?{l:"Rejected",c:"late"}:{l:"Awaiting approval",c:"rev"};
+  const ck=declined?null:clockOf(decOpen(t),Date.now());
+  const clock=ck?`<span class="age ${ck.late?"bad":ck.warn?"warn":""}">${isSup()?"Respond":"Supervisor responds"}: ${ck.short}</span>`:"";
+  const why=declined&&t.declineReason?`<span>Reason: ${esc(t.declineReason)}</span>`:"";
   return `<button class="row" data-act="openreq" data-id="${t.id}"><span class="stripe"></span>
-  <span><span class="t">${esc(t.title)}</span><span class="meta">${showWho?`<span>${av(t.proposedBy)}${esc(nm(t.proposedBy))}</span>`:""}<span>Suggested time ${timeText(t)}</span></span></span>
+  <span><span class="t">${esc(t.title)}</span><span class="meta">${showWho?`<span>${av(t.proposedBy)}${esc(nm(t.proposedBy))}</span>`:""}<span>Suggested time ${timeText(t)}</span>${clock}${why}</span></span>
   <span class="pill ${st.c}">${st.l}</span></button>`;
 }
 function summaryTiles(sc){
@@ -846,7 +880,7 @@ function scoreTable(items){
 }
 
 /* ===== Shell ===== */
-const TITLES={tasks:"Tasks",requests:"Requests",members:"Team",pending:"Pending",history:"Task history",activity:"Activity",bin:"Bin",mywork:"My work",myasm:"My assessment",current:"Current tasks",late:"Late tasks",completed:"Completed tasks",myreq:"My requests",score:"My scores",asm:"Monthly assessment",rubric:"Rubric",overview:"Overview",settings:"Settings"};
+const TITLES={tasks:"Tasks",requests:"Approvals",members:"Team",pending:"Pending",history:"Task history",activity:"Activity",bin:"Rejected and deleted",responses:"Supervisor responses",mywork:"My work",myasm:"My assessment",current:"Current tasks",late:"Late tasks",completed:"Completed tasks",myreq:"My requests",score:"My scores",asm:"Monthly assessment",rubric:"Rubric",overview:"Overview",settings:"Settings"};
 function render(){
   if(S.booting){$app.innerHTML=`<div class="login"><div class="login-card">${EMB}<h1>Performance Tracker</h1><p class="hint">Loading...</p></div></div>`;return}
   if(!S.user){$app.innerHTML=loginView();return}
@@ -857,8 +891,8 @@ function render(){
   let title=TITLES[key]||"Tasks";
   if(sup&&key==="members"&&S.member)title=nm(S.member);
   const bn=(S.banner?`<div class="msg bad">${esc(S.banner)}</div>`:"")+reminderHtml();
-  $app.innerHTML=`<div class="shell"><aside class="side"><div class="brandrow">${EMB}<span>Performance Tracker</span></div><nav class="nav" role="tablist">${NAV}</nav>
-  <div class="usercard">${av(S.user)}<div><div class="un">${esc(u.name)}</div><div class="ur">${ROLE[u.role]}</div></div><div class="uact"><button class="btn sm" data-act="chpw">Change password</button><button class="btn sm" data-act="logout">Log out</button></div></div></aside>
+  $app.innerHTML=`<div class="shell"><aside class="side"><div class="brandrow">${EMB}<span>Performance Tracker</span></div>${teamSwitch()}<nav class="nav" role="tablist">${NAV}</nav>
+  <div class="usercard">${av(S.user)}<div><div class="un">${esc(u.name)}</div><div class="ur">${ROLE[u.role]}${ME&&ME.teamName?" · "+esc(ME.teamName):""}</div></div><div class="uact"><button class="btn sm" data-act="chpw">Change password</button><button class="btn sm" data-act="logout">Log out</button></div></div></aside>
   <main class="main"><div class="pagehead"><h1>${esc(title)}</h1><button class="btn sm" data-act="refresh">Refresh</button></div>${bn}${body}</main></div>${S.drawer?drawerView():""}`;
 }
 function loginView(){
@@ -1135,20 +1169,21 @@ const monthsBack=n=>{const out=[];let d=new Date(),y=d.getFullYear(),m=d.getMont
 const ymd=ms=>{const d=new Date(ms);return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0")};
 const dayHead=ms=>new Date(ms).toLocaleDateString([],{weekday:"long",day:"numeric",month:"long",year:"numeric"});
 const tm=ms=>new Date(ms).toLocaleTimeString([],{hour:"numeric",minute:"2-digit"});
-function binCount(){return db.bin.tasks.length+db.bin.requests.length+db.bin.assess.length}
+const rejectedReqs=()=>db.requests.filter(r=>r.proposal==="declined");
+function binCount(){return db.bin.tasks.length+db.bin.requests.length+db.bin.assess.length+rejectedReqs().length}
 function pendCount(){return pendingReqs().length+awaitingReview().length}
 function supTabs(k){
   if(isAdmin()){
-    const l=[["pending","Pending",pendCount()],["overview","Overview"],["tasks","Tasks",db.tasks.length],["requests","Requests",pendingReqs().length],["members","Team",members().length]];
-    if(isMem()){l.push(["mywork","My work"],["myasm","My assessment"])}
-    l.push(["history","Task history"],["activity","Activity"],["bin","Bin",binCount()],["rubric","Rubric"],["settings","Settings"]);
+    const l=[["pending","Pending",pendCount()],["overview","Overview"],["tasks","Tasks",db.tasks.length],["requests","Approvals",pendingReqs().length],["members","Team",members().length]];
+    if(isMem()&&ownTeam()){l.push(["mywork","My work"],["myasm","My assessment"])}
+    l.push(["history","Task history"],["activity","Activity"],["bin","Rejected and deleted",binCount()],["responses","Supervisor responses"],["rubric","Rubric"],["settings","Settings"]);
     return tabsHtml(l,k);
   }
-  return tabsHtml([["tasks","Tasks",db.tasks.length],["requests","Requests",pendingReqs().length],["members","Team",members().length],["rubric","Rubric"]],k);
+  return tabsHtml([["tasks","Tasks",db.tasks.length],["requests","Approvals",pendingReqs().length],["members","Team",members().length],["bin","Rejected and deleted",binCount()],["rubric","Rubric"]],k);
 }
 function supView(){
   const now=Date.now(),admin=isAdmin();
-  const ok=admin?["pending","overview","tasks","requests","members","mywork","myasm","history","activity","bin","rubric","settings"]:["tasks","requests","members","rubric"];
+  const ok=admin?["pending","overview","tasks","requests","members",...(ownTeam()?["mywork","myasm"]:[]),"history","activity","bin","responses","rubric","settings"]:["tasks","requests","members","bin","rubric"];
   const k=ok.includes(S.tab)?S.tab:(admin?"pending":"tasks");
   const tabs=supTabs(k);
   if(k==="rubric")return tabs+rubricView();
@@ -1158,6 +1193,7 @@ function supView(){
   if(k==="history")return tabs+historyView();
   if(k==="activity")return tabs+activityView();
   if(k==="bin")return tabs+binView();
+  if(k==="responses")return tabs+responsesView();
   if(k==="myasm")return tabs+asmView(S.user);
   if(k==="mywork"){
     const mine=db.items.filter(t=>t.assignee===S.user).sort((a,b)=>a.deadlineAt-b.deadlineAt);
@@ -1176,11 +1212,7 @@ function supView(){
     }
     return tabs+teamView(now);
   }
-  if(k==="requests"){
-    const pend=pendingReqs(),dec=db.requests.filter(r=>r.proposal==="declined");
-    return tabs+`<h2 class="sec">Awaiting a decision</h2><div class="list">${pend.length?pend.map(r=>requestRow(r,true)).join(""):'<div class="empty">No pending requests. Tasks that members suggest will appear here.</div>'}</div>`+
-      (dec.length?`<h2 class="sec">Declined</h2><div class="list">${dec.map(r=>requestRow(r,true)).join("")}</div>`:"");
-  }
+  if(k==="requests")return tabs+approvalsView();
   const ts=[...db.tasks].sort((a,b)=>Math.min(...a.items.map(i=>i.deadlineAt),Infinity)-Math.min(...b.items.map(i=>i.deadlineAt),Infinity));
   const rec=db.recurrences.filter(r=>r.active);
   const recHtml=rec.length?`<h2 class="sec">Repeating tasks</h2><div class="list">${rec.map(r=>{const t=db.allTasks.find(x=>x.id===r.templateId);
@@ -1227,7 +1259,8 @@ function pendRow(it){
   <span><span class="t">${esc(it.title)}</span><span class="meta"><span>${av(it.assignee)}${esc(nm(it.assignee))}</span>${wait}${it.team.length?`<span>With ${esc(it.team.join(", "))}</span>`:""}</span></span><span class="pill ${s.c}">${s.l}</span></button>`;
 }
 function pendReq(t){
-  return `<button class="row" data-act="openreq" data-id="${t.id}"><span class="stripe"></span><span><span class="t">${esc(t.title)}</span><span class="meta"><span>${av(t.proposedBy)}${esc(nm(t.proposedBy))}</span><span class="age ${ageCls(t.createdAt)}">Waiting ${ago2(t.createdAt)}</span><span>Suggested time ${timeText(t)}</span></span></span><span class="pill rev">Awaiting approval</span></button>`;
+  const sa=sentAt(t),ck=clockOf(decOpen(t),Date.now());
+  return `<button class="row" data-act="openreq" data-id="${t.id}"><span class="stripe"></span><span><span class="t">${esc(t.title)}</span><span class="meta"><span>${av(t.proposedBy)}${esc(nm(t.proposedBy))}</span><span class="age ${ageCls(sa)}">Waiting ${ago2(sa)}</span>${ck?`<span class="age ${ck.late?"bad":ck.warn?"warn":""}">Respond: ${ck.short}</span>`:""}<span>Suggested time ${timeText(t)}</span></span></span><span class="pill rev">Awaiting approval</span></button>`;
 }
 function asmCell(a,u){
   if(u==="emp"){if(a&&a.empSigned)return `<span class="pill done">Submitted</span>`;return a&&Object.keys(a.self).length?`<span class="pill rev">Draft</span>`:`<span class="pill">Not started</span>`}
@@ -1238,10 +1271,10 @@ function asmCell(a,u){
 function reminderText(pm){
   const now=Date.now(),sl=sups(),ml=members();
   const lines=[`Pending items, ${fmtD(now)}`,""];
-  const reqs=pendingReqs().sort((a,b)=>a.createdAt-b.createdAt),subs=awaitingReview().sort((a,b)=>a.submittedAt-b.submittedAt);
+  const reqs=pendingReqs().sort((a,b)=>sentAt(a)-sentAt(b)),subs=awaitingReview().sort((a,b)=>a.submittedAt-b.submittedAt);
   if(reqs.length||subs.length){
     lines.push("For supervisors:");
-    reqs.forEach(r=>lines.push(`- Task request "${r.title}" from ${nm(r.proposedBy)} (waiting ${ago2(r.createdAt)})`));
+    reqs.forEach(r=>{const c=clockOf(decOpen(r),now);lines.push(`- Task request "${r.title}" from ${nm(r.proposedBy)} (waiting ${ago2(sentAt(r))}${c&&c.late?", overdue":""})`)});
     subs.forEach(i=>lines.push(`- Review "${i.title}" by ${nm(i.assignee)} (waiting ${ago2(i.submittedAt)})`));
     lines.push("");
   }
@@ -1256,7 +1289,7 @@ function reminderText(pm){
 }
 function pendingView(){
   const now=Date.now(),sl=sups(),pm=S.pmonth||curMonth();S.pmonth=pm;
-  const reqs=pendingReqs().sort((a,b)=>a.createdAt-b.createdAt),subs=awaitingReview().sort((a,b)=>a.submittedAt-b.submittedAt);
+  const reqs=pendingReqs().sort((a,b)=>sentAt(a)-sentAt(b)),subs=awaitingReview().sort((a,b)=>a.submittedAt-b.submittedAt);
   const open=db.items.filter(i=>(i.status==="in_progress"||i.status==="revision")&&!i.blocked).sort((a,b)=>a.deadlineAt-b.deadlineAt);
   const lateOpen=open.filter(i=>isLate(i,now)),revs=open.filter(i=>i.status==="revision"&&!isLate(i,now));
   const ml=members();
@@ -1392,16 +1425,57 @@ function settingsView(){
   <label class="sw"><input id="x_on" type="checkbox"${X.enabled?" checked":""}> Limit editing to the window</label>
   <div class="two"><label>Opens on day<input id="x_o" type="number" min="1" max="28" value="${X.open}"></label><label>Closes on day<input id="x_c" type="number" min="1" max="28" value="${X.close}"></label></div>
   <div class="err" id="xerr"></div><button class="btn primary" data-act="savewindow">Save window</button></div>
+  <div class="box"><h3>Supervisor response time</h3><p class="hint" style="margin:0">How many working days a supervisor has to approve, reject or delete a member's task request. Applies to requests sent from now on. Late answers are logged on the Supervisor responses tab; nothing is deducted yet.</p>
+  <div class="two"><label>Working days<input id="ap_d" type="number" min="1" max="30" value="${CFG.approval.days}"></label><span></span></div>
+  <div class="err" id="aperr"></div><button class="btn primary" data-act="saveapproval">Save response time</button></div>
   <div class="box"><h3>Backup</h3><p class="hint" style="margin:0">Downloads every table as one JSON file. Do this before big changes and at least once a month.</p><button class="btn" data-act="backup">Download full backup</button></div>`;
 }
 function binView(){
-  const b=db.bin,none=!binCount();
-  const row=(t,kind)=>`<div class="row static"><span class="stripe ${t.priority||""}"></span><span><span class="t">${esc(kind==="a"?monthLabel(t.month)+" assessment of "+nm(t.employee):t.title)}</span><span class="meta"><span>${kind==="t"?"Task":kind==="r"?"Request":"Assessment"}</span><span>Deleted ${fmtD(t.deletedAt)}${t.deletedBy?" by "+esc(nm(t.deletedBy)):""}</span></span></span>
-  <span class="bin-act"><button class="btn sm" data-act="restore" data-k="${kind}" data-id="${t.id}">Restore</button><button class="btn sm danger" data-act="purge" data-k="${kind}" data-id="${t.id}">Delete forever</button></span></div>`;
-  return `<p class="hint" style="margin-top:0">Deleted items stay here until you delete them forever. Only you can see this tab. Restoring puts the item back exactly as it was.</p>`+(none?'<div class="empty">The bin is empty.</div>':
-    (b.tasks.length?`<h2 class="sec">Tasks</h2><div class="list">${b.tasks.map(t=>row(t,"t")).join("")}</div>`:"")+
-    (b.requests.length?`<h2 class="sec">Requests</h2><div class="list">${b.requests.map(t=>row(t,"r")).join("")}</div>`:"")+
-    (b.assess.length?`<h2 class="sec">Assessments</h2><div class="list">${b.assess.map(t=>row(t,"a")).join("")}</div>`:""));
+  const b=db.bin,adm=isAdmin(),rej=rejectedReqs().sort((x,y)=>y.createdAt-x.createdAt),none=!binCount();
+  const row=(t,kind)=>`<div class="row static"><span class="stripe ${t.priority||""}"></span><span><span class="t">${esc(kind==="a"?monthLabel(t.month)+" assessment of "+nm(t.employee):t.title)}</span><span class="meta"><span>${kind==="t"?"Task":kind==="r"?"Request from "+esc(nm(t.proposedBy)):"Assessment"}</span><span>Deleted ${fmtD(t.deletedAt)}${t.deletedBy?" by "+esc(nm(t.deletedBy)):""}</span></span></span>
+  <span class="bin-act"><button class="btn sm" data-act="restore" data-k="${kind}" data-id="${t.id}">Restore</button>${adm?`<button class="btn sm danger" data-act="purge" data-k="${kind}" data-id="${t.id}">Delete forever</button>`:""}</span></div>`;
+  return `<p class="hint" style="margin-top:0">Rejected requests stay here with the reason. Deleted items can be restored exactly as they were${adm?", or deleted forever":""}.</p>`+(none?'<div class="empty">Nothing has been rejected or deleted.</div>':
+    (rej.length?`<h2 class="sec">Rejected requests</h2><div class="list">${rej.map(r=>requestRow(r,true)).join("")}</div>`:"")+
+    (b.requests.length?`<h2 class="sec">Deleted requests</h2><div class="list">${b.requests.map(t=>row(t,"r")).join("")}</div>`:"")+
+    (b.tasks.length?`<h2 class="sec">Deleted tasks</h2><div class="list">${b.tasks.map(t=>row(t,"t")).join("")}</div>`:"")+
+    (b.assess.length?`<h2 class="sec">Deleted assessments</h2><div class="list">${b.assess.map(t=>row(t,"a")).join("")}</div>`:""));
+}
+/* ----- Approvals and the supervisor response report ----- */
+function respStats(u){
+  const L=db.decisions.filter(d=>d.outcome&&d.decidedBy===u),late=L.filter(d=>d.late).length;
+  return{n:L.length,late,ok:L.length-late,avg:L.length?L.reduce((a,d)=>a+Math.max(0,workDiff(d.submittedAt,d.decidedAt)),0)/L.length:null};
+}
+function approvalsView(){
+  const pend=pendingReqs().sort((a,b)=>sentAt(a)-sentAt(b));
+  let h=`<p class="hint" style="margin-top:0">Answer every request within ${CFG.approval.days} working days: approve it (you can edit it first), reject it with a reason, or delete it. Late answers are logged.</p>`;
+  if(!isAdmin()){const st=respStats(S.user);h+=`<div class="msg">Your answers so far: ${st.n?`${st.n} answered, ${st.ok} on time, <b>${st.late} late</b>. Average ${f1(st.avg)} working days.`:"none yet."}</div>`}
+  if(!pend.length)return h+'<div class="empty">No requests are waiting. Tasks that members suggest appear here.</div>';
+  return h+`<h2 class="sec" style="margin-top:0">Waiting for a decision, oldest first</h2>
+  <div class="bar bulk"><label class="sw"><input type="checkbox" id="bkall"> Select all</label><label class="inl">Priority<select id="bkp">${Object.keys(CFG.priority).map(p=>`<option value="${p}"${p==="medium"?" selected":""}>${prioLabel(p)}</option>`).join("")}</select></label><button class="btn primary" data-act="bulkapprove">Approve selected as sent</button></div>
+  <p class="hint" style="margin:0 0 8px">Approve as sent gives each task to the person who suggested it, with the time they asked for and no quality score.</p>
+  <div class="list">${pend.map(r=>`<div class="rrow"><input type="checkbox" class="bk" value="${r.id}" aria-label="Select ${esc(r.title)}">${requestRow(r,true)}</div>`).join("")}</div>`;
+}
+function responsesView(){
+  const now=Date.now(),open=db.decisions.filter(d=>!d.outcome),sl=[];
+  db.teams.forEach(tm=>Object.entries(CFG.users).filter(([,u])=>u.role==="supervisor"&&u.team===tm.id).sort((a,b)=>a[1].name.localeCompare(b[1].name)).forEach(([u,x])=>sl.push({tm,u,x,st:respStats(u)})));
+  const byTeam=db.teams.map(tm=>{const done=db.decisions.filter(d=>d.teamId===tm.id&&d.outcome),w=open.filter(d=>d.teamId===tm.id);
+    return{tm,done:done.length,late:done.filter(d=>d.late).length,adm:done.filter(d=>d.byAdmin).length,w:w.length,ov:w.filter(d=>now>d.respondBy).length}});
+  const probs=db.decisions.filter(d=>d.outcome?d.late:now>d.respondBy).sort((a,b)=>b.respondBy-a.respondBy).slice(0,40);
+  const tn=id=>(db.teams.find(t=>t.id===id)||{}).name||"";
+  return `<p class="hint" style="margin-top:0">A request is late when a supervisor answers (approves, rejects or deletes) after the ${CFG.approval.days}th working day, or has not answered by then. Nothing is deducted yet; this is the record for later. Change the number of days in Settings.</p>
+  <h2 class="sec" style="margin-top:0">By supervisor</h2>
+  <div class="tblwrap"><table class="team rcards"><thead><tr><th>Supervisor</th><th>Team</th><th>Answered</th><th>On time</th><th>Late</th><th>Average working days</th></tr></thead><tbody>${sl.length?sl.map(r=>`<tr><td data-l="Supervisor"><b>${esc(r.x.name)}</b></td><td data-l="Team">${esc(r.tm.name)}</td><td data-l="Answered">${r.st.n}</td><td data-l="On time">${r.st.ok}</td><td data-l="Late">${r.st.late?`<b class="bad-t">${r.st.late}</b>`:0}</td><td data-l="Average">${r.st.n?f1(r.st.avg):"n/a"}</td></tr>`).join(""):'<tr><td colspan="6">No supervisors.</td></tr>'}</tbody></table></div>
+  <h2 class="sec">By team</h2>
+  <div class="tblwrap"><table class="team rcards"><thead><tr><th>Team</th><th>Answered</th><th>Late</th><th>Answered by superadmin</th><th>Waiting now</th><th>Overdue now</th></tr></thead><tbody>${byTeam.map(r=>`<tr><td data-l="Team"><b>${esc(r.tm.name)}</b></td><td data-l="Answered">${r.done}</td><td data-l="Late">${r.late?`<b class="bad-t">${r.late}</b>`:0}</td><td data-l="By superadmin">${r.adm}</td><td data-l="Waiting">${r.w}</td><td data-l="Overdue">${r.ov?`<b class="bad-t">${r.ov}</b>`:0}</td></tr>`).join("")}</tbody></table></div>
+  <h2 class="sec">Late and overdue requests</h2>
+  ${probs.length?`<div class="tblwrap"><table class="team rcards"><thead><tr><th>Request</th><th>Team</th><th>Sent</th><th>Respond by</th><th>Answered</th></tr></thead><tbody>${probs.map(d=>`<tr><td data-l="Request">${esc(db.taskTitle[d.taskId]||"Deleted request")}</td><td data-l="Team">${esc(tn(d.teamId))}</td><td data-l="Sent">${fmtDT(d.submittedAt)}</td><td data-l="Respond by">${fmtDT(d.respondBy)}</td><td data-l="Answered">${d.outcome?fmtDT(d.decidedAt)+" by "+esc(d.byAdmin?"superadmin":nm(d.decidedBy)):'<b class="bad-t">Still waiting</b>'}</td></tr>`).join("")}</tbody></table></div>`:'<div class="empty">No late or overdue requests.</div>'}
+  <div class="bar"><button class="btn" data-act="csvdec">Download response log (CSV)</button></div>`;
+}
+function decCsv(){
+  const rows=[["Team","Request","Sent by","Round","Sent at","Respond by","Answered at","Answered by","Outcome","Late","Reason"]];
+  const tn=id=>(db.teams.find(t=>t.id===id)||{}).name||"";
+  db.decisions.forEach(d=>rows.push([tn(d.teamId),db.taskTitle[d.taskId]||"",nm(d.proposer),d.round,fmtDT(d.submittedAt),fmtDT(d.respondBy),d.decidedAt?fmtDT(d.decidedAt):"",d.outcome?(d.byAdmin?"Superadmin":nm(d.decidedBy)):"",d.outcome||"waiting",d.outcome?(d.late?"yes":"no"):(Date.now()>d.respondBy?"overdue":""),d.reason]));
+  return "\ufeff"+rows.map(r=>r.map(csvCell).join(",")).join("\r\n");
 }
 /* ===== Member views ===== */
 function memView(){
@@ -1471,15 +1545,28 @@ function requestForm(){
   <label for="ru2">Unit<select id="ru2">${unitOpts("days")}</select></label></div>
   <div class="err" id="rqerr"></div><button class="btn primary" type="submit">Send to supervisors</button></form>`;
 }
+const CHG={title:"Title",description:"Description",amount:"Time",unit:"Unit"};
+const chgText=c=>c?Object.entries(c).map(([k,v])=>`<br>${CHG[k]||k}: ${esc(v.from===""?"(empty)":String(v.from))} → ${esc(v.to===""?"(empty)":String(v.to))}`).join(""):"";
+const approvalNote=t=>{const d=decsOf(t).filter(x=>x.outcome==="approved"&&x.changes).pop();return d?`<div class="msg"><b>Your supervisor edited this task when approving it:</b>${chgText(d.changes)}</div>`:""};
+function decHistory(t){
+  const L=decsOf(t);if(!L.length)return "";
+  return `<div class="box"><h3>History</h3>`+L.map(d=>{
+    const who=d.byAdmin?"the superadmin":nm(d.decidedBy);
+    const what=d.outcome==="approved"?"Approved by "+who:d.outcome==="rejected"?"Rejected by "+who:d.outcome==="deleted"?"Deleted by "+who:"Waiting for a decision";
+    return `<div class="msg"><b>Round ${d.round}</b>: sent ${fmtDT(d.submittedAt)}. ${what}${d.decidedAt?" on "+fmtDT(d.decidedAt)+(d.late?" (late)":" (on time)"):""}.${d.reason?`<br>Reason: ${esc(d.reason)}`:""}${chgText(d.changes)}</div>`}).join("")+`</div>`;
+}
+const delReqBox=t=>`<div class="box"><h3>Delete</h3><p class="hint" style="margin:0">Moves the request to Rejected and deleted. You can restore it later.</p><button class="btn danger" data-act="bintask" data-id="${t.id}">Delete request</button></div>`;
 function proposalDetail(t){
-  const sup=isSup(),declined=t.proposal==="declined";
-  const pill=declined?'<span class="pill late">Declined</span>':'<span class="pill rev">Awaiting approval</span>';
+  const sup=isSup(),declined=t.proposal==="declined",ck=declined?null:clockOf(decOpen(t),Date.now());
+  const pill=declined?'<span class="pill late">Rejected</span>':'<span class="pill rev">Awaiting approval</span>';
   let h=head(t.title,pill)+`<p style="margin:0">${esc(t.desc)||'<span class="hint">No description.</span>'}</p>
-  <dl class="kv"><dt>Requested by</dt><dd>${esc(nm(t.proposedBy))}</dd><dt>Suggested time</dt><dd>${timeText(t)}</dd></dl>`;
-  if(declined)h+=`<div class="msg"><b>Supervisor:</b> ${esc(t.declineReason)||"No reason given."}</div>`;
-  if(isAdmin()&&declined)h+=`<div class="box"><h3>Override</h3><p class="hint" style="margin:0">You can approve this request below, or put it back to pending so a supervisor decides again.</p><button class="btn" data-act="reopenreq" data-id="${t.id}">Put back to pending</button></div>`;
-  if(sup&&(!declined||isAdmin())){
+  <dl class="kv"><dt>Requested by</dt><dd>${esc(nm(t.proposedBy))}</dd><dt>Suggested time</dt><dd>${timeText(t)}</dd>${ck?`<dt>Response due</dt><dd>${ck.late?`<b class="bad-t">${esc(ck.long)}</b>`:esc(ck.long)}</dd>`:""}</dl>`;
+  if(declined)h+=`<div class="msg"><b>Rejected:</b> ${esc(t.declineReason)||"No reason given."}</div>`;
+  if(sup&&!declined){
     h+=`<form id="apprForm" data-id="${t.id}" style="display:grid;gap:12px" class="box"><h3>Approve and assign</h3>
+    <p class="hint" style="margin:0">You can edit the title, description and time before approving. The member is shown what you changed.</p>
+    <label for="at">Title<input id="at" type="text" value="${esc(t.title)}" required></label>
+    <label for="ad">Description<textarea id="ad">${esc(t.desc)}</textarea></label>
     <div class="two"><label for="ap">Priority<select id="ap">${Object.keys(CFG.priority).map(p=>`<option value="${p}"${p==="medium"?" selected":""}>${prioLabel(p)}</option>`).join("")}</select></label>
     <label for="an">Time allowed<input id="an" type="number" min="1" step="1" value="${t.amount}" required></label></div>
     <label for="au">Unit<select id="au">${unitOpts(t.unit)}</select></label>
@@ -1487,14 +1574,20 @@ function proposalDetail(t){
     <label class="sw" for="aq"><input id="aq" type="checkbox"> Score quality on this task</label>
     ${afterBoxes()}
     <div class="err" id="aerr"></div><button class="btn primary" type="submit">Approve and assign</button></form>
-    ${declined?"":`<div class="box"><h3>Decline</h3><label for="dr">Reason for the member<textarea id="dr"></textarea></label><div class="err" id="derr"></div><button class="btn danger" data-act="decline" data-id="${t.id}">Decline request</button></div>`}`;
-    if(isAdmin())h+=`<div class="box"><h3>Delete</h3><p class="hint" style="margin:0">Moves the request to the bin. You can restore it later.</p><button class="btn danger" data-act="bintask" data-id="${t.id}">Move to bin</button></div>`;
-  }else if(!sup&&!declined){
-    h+=`<div class="box"><h3>Waiting for a supervisor</h3><p class="hint" style="margin:0">You will see this task under Current once it is approved.</p></div><button class="btn danger" data-act="withdraw" data-id="${t.id}">Withdraw request</button>`;
-  }else if(!sup&&declined){
-    h+=`<button class="btn danger" data-act="withdraw" data-id="${t.id}">Remove from my list</button>`;
+    <div class="box"><h3>Reject</h3><label for="dr">Reason for the member<textarea id="dr"></textarea></label><div class="err" id="derr"></div><button class="btn danger" data-act="decline" data-id="${t.id}">Reject request</button></div>`+delReqBox(t);
+  }else if(sup){
+    h+=`<div class="box"><h3>Put back to pending</h3><p class="hint" style="margin:0">The request returns to Approvals and a new ${CFG.approval.days}-working-day response clock starts.</p><button class="btn" data-act="reopenreq" data-id="${t.id}">Put back to pending</button></div>`+delReqBox(t);
+  }else if(!declined){
+    h+=`<div class="box"><h3>Waiting for your supervisor</h3><p class="hint" style="margin:0">You will see this task under Current once it is approved. Your supervisor can approve it, change it first, or reject it with a reason.</p></div><button class="btn danger" data-act="withdraw" data-id="${t.id}">Withdraw request</button>`;
+  }else{
+    h+=`<form id="resendForm" data-id="${t.id}" class="box" style="display:grid;gap:12px"><h3>Revise and send again</h3><p class="hint" style="margin:0">Change the request using the reason above and send it again. A new response clock starts.</p>
+    <label for="sr_t">Title<input id="sr_t" type="text" value="${esc(t.title)}" required></label>
+    <label for="sr_d">Description<textarea id="sr_d">${esc(t.desc)}</textarea></label>
+    <div class="two"><label for="sr_n">Time needed<input id="sr_n" type="number" min="1" step="1" value="${t.amount}" required></label><label for="sr_u">Unit<select id="sr_u">${unitOpts(t.unit)}</select></label></div>
+    <div class="err" id="srerr"></div><button class="btn primary" type="submit">Send again</button></form>
+    <button class="btn danger" data-act="hidereq" data-id="${t.id}">Remove from my list</button>`;
   }
-  return h;
+  return h+decHistory(t);
 }
 const submitBox=it=>`<div class="box"><h3>${it.status==="revision"?"Submit again":"Submit for review"}</h3><label for="sn_${it.id}">Note to supervisors (optional)<textarea id="sn_${it.id}"></textarea></label><button class="btn primary" data-act="submit" data-id="${it.id}">Submit for review</button></div>`;
 const STATUSES=[["in_progress","In progress"],["submitted","Awaiting review"],["revision","Revision requested"],["completed","Completed (full credit)"],["partial","Partially done (half credit)"]];
@@ -1562,6 +1655,7 @@ function taskDetail(t){
   const team=sup?"":(its[0]&&its[0].team.length?`<dt>Shared with</dt><dd>${esc(its[0].team.join(", "))}</dd>`:"");
   let h=head(t.title,`<span class="pill ${s.c}">${s.l}</span>`)+`<p style="margin:0">${esc(t.desc)||'<span class="hint">No description.</span>'}</p>
   <dl class="kv">${sup?`<dt>Assigned to</dt><dd>${esc(t.items.map(i=>nm(i.assignee)).join(", "))}</dd>`:""}${team}<dt>Priority</dt><dd>${prioLabel(t.priority)} (weight)</dd><dt>Time allowed</dt><dd>${timeText(t)}</dd>${t.after.length?`<dt>Starts after</dt><dd>${esc(t.after.map(p=>p.title+(p.done?" (done)":"")).join(", "))}</dd>`:""}${(t.recurrenceId||db.recurrences.some(x=>x.templateId===t.id))?(()=>{const r=db.recurrences.find(x=>x.id===t.recurrenceId||x.templateId===t.id);return r?`<dt>Repeats</dt><dd>Every ${r.every} ${r.unit}${r.active?"":" (stopped)"}</dd>`:""})():""}${t.proposedBy?`<dt>Requested by</dt><dd>${esc(nm(t.proposedBy))}</dd>`:""}${t.createdBy?`<dt>Created by</dt><dd>${esc(nm(t.createdBy))}</dd>`:""}</dl>`;
+  if(!sup)h+=approvalNote(t);
   its.forEach(it=>h+=itemSection(t,it,sup,sup&&its.length>1||sup));
   if(admin){
     const free=members().filter(([u])=>!t.items.some(i=>i.assignee===u));
@@ -1667,15 +1761,28 @@ function doPropose(){
   run(()=>api.propose({title,desc:val("rd").trim(),amount:n,unit:val("ru2")}),()=>{S.tab="myreq";pow("Sent to your supervisor");render()});
 }
 function doApprove(id){
-  const t=db.requests.find(r=>r.id===id),n=Math.round(+val("an")),who=checkedUsers();
+  const t=db.requests.find(r=>r.id===id),n=Math.round(+val("an")),who=checkedUsers(),title=val("at").trim();
+  if(!title)return setErr("aerr","The title cannot be empty.");
   if(!(n>=1))return setErr("aerr","Enter a time allowed of at least 1.");
   if(!who.length)return setErr("aerr","Choose at least one person to assign the task to.");
-  run(()=>api.approve(t,{priority:val("ap"),amount:n,unit:val("au"),qualityOn:document.getElementById("aq").checked,assignees:who,after:checkedAfter()}),()=>{S.tab="tasks";pow("Approved and assigned");render()});
+  run(()=>api.approve(t,{title,desc:val("ad").trim(),priority:val("ap"),amount:n,unit:val("au"),qualityOn:document.getElementById("aq").checked,assignees:who,after:checkedAfter()}),()=>{S.tab="tasks";pow("Approved and assigned");render()});
 }
 function doDecline(id){
   const t=db.requests.find(r=>r.id===id),r=val("dr").trim();
   if(!r)return setErr("derr","Write a short reason so the member understands.");
-  run(()=>api.decline(t,r),()=>pow("Request declined"));
+  run(()=>api.decline(t,r),()=>{S.drawer=null;pow("Request rejected")});
+}
+function doResend(id){
+  const t=db.requests.find(r=>r.id===id),title=val("sr_t").trim(),n=Math.round(+val("sr_n"));
+  if(!title||!(n>=1))return setErr("srerr","Enter a title and the time needed (at least 1).");
+  run(()=>api.resubmit(t,{title,desc:val("sr_d").trim(),amount:n,unit:val("sr_u")}),()=>{S.drawer=null;S.tab="myreq";pow("Sent again")});
+}
+async function doBulkApprove(){
+  const ids=[...document.querySelectorAll(".bk:checked")].map(c=>c.value).filter(i=>db.requests.some(r=>r.id===i&&r.proposal==="pending"));
+  if(!ids.length)return pow("Tick at least one request first");
+  const pr=val("bkp");
+  if(!await ask({title:"Approve "+ids.length+(ids.length>1?" requests?":" request?"),body:"Each task is given to the person who suggested it, with the time they asked for, priority "+pr+", and no quality score.",ok:"Approve"}))return;
+  run(async()=>{for(const i of ids){const t=db.requests.find(r=>r.id===i);if(t)await api.approve(t,{title:t.title,desc:t.desc,priority:pr,amount:t.amount,unit:t.unit,qualityOn:false,assignees:[t.proposedBy],after:[]})}},()=>pow(ids.length+(ids.length>1?" requests approved":" request approved")));
 }
 async function leave(){if(S.dirty){if(!await ask({title:"Leave without saving?",body:"You have unsaved changes. A copy is kept on this device and offered back the next time you open this page.",ok:"Leave",cancel:"Stay"}))return false;S.dirty=false}return true}
 function doAsm(mode,u){
@@ -1710,7 +1817,7 @@ function doSaveItem(id){
   run(()=>api.updateItem(id,upd),()=>pow("Saved"));
 }
 function enter(username){
-  S.user=username;S.err="";S.amonth=null;S.draft=null;S.dirty=false;S.msub="tasks";S.astep="a";S.tq="";S.tf="all";S.tmonth=null;S.apers="";S.hold=false;S.tab=CFG.users[username].role==="superadmin"?"pending":CFG.users[username].role==="supervisor"?"tasks":"current";S.hist=null;S.pmonth=null;S.member=null;S.drawer=null;
+  S.user=username;S.team=null;S.err="";S.amonth=null;S.draft=null;S.dirty=false;S.msub="tasks";S.astep="a";S.tq="";S.tf="all";S.tmonth=null;S.apers="";S.hold=false;S.tab=CFG.users[username].role==="superadmin"?"pending":CFG.users[username].role==="supervisor"?"tasks":"current";S.hist=null;S.pmonth=null;S.member=null;S.drawer=null;
 }
 const reload=()=>api.loadAll().then(render).catch(()=>{});
 /* ===== Events ===== */
@@ -1719,7 +1826,7 @@ $app.addEventListener("click",async e=>{
   const a=el.dataset.act,id=el.dataset.id;
   if(el.tagName==="INPUT")return;
   if(a==="scrim"){if(e.target!==el)return;S.drawer=null;return render()}
-  if(a==="logout"){if(!await leave())return;api.logout().finally(()=>{S.user=null;S.drawer=null;S.member=null;db={tasks:[],items:[],requests:[],assess:[],allTasks:[],bin:{tasks:[],requests:[],assess:[]},activity:[],recurrences:[]};S.pwLater=false;closeModal();render()});return}
+  if(a==="logout"){if(!await leave())return;api.logout().finally(()=>{S.user=null;S.drawer=null;S.member=null;db={tasks:[],items:[],requests:[],assess:[],allTasks:[],bin:{tasks:[],requests:[],assess:[]},activity:[],recurrences:[],decisions:[],teams:[],taskTitle:{}};S.team=null;VT=null;S.pwLater=false;closeModal();render()});return}
   if(a==="refresh"){if(!await leave())return;S.drawer=null;return reload()}
   if(a==="tab"){if(!await leave())return;S.hold=false;S.tab=el.dataset.k;S.member=null;S.msub="tasks";return render()}
   if(a==="open"){S.drawer={type:"task",id};return render()}
@@ -1741,7 +1848,11 @@ $app.addEventListener("click",async e=>{
   if(a==="restore"){const k=el.dataset.k;return run(()=>k==="a"?api.restoreAssess(id):api.restoreTask(id),()=>pow("Restored"))}
   if(a==="purge"){const k=el.dataset.k;if(!await ask({title:"Delete forever?",body:"This cannot be undone.",ok:"Delete forever",danger:true}))return;return run(()=>k==="a"?api.purgeAssess(id):api.purgeTask(id),()=>pow("Deleted forever"))}
   if(a==="reopenreq")return run(()=>api.reopenRequest(id),()=>pow("Back to pending"));
-  if(a==="bintask"){if(!await ask({title:"Move to the bin?",body:"You can restore it from the Bin tab.",ok:"Move to bin",danger:true}))return;return run(()=>api.binTask(id),()=>pow("Moved to the bin"))}
+  if(a==="bintask"){const isReq=!!db.requests.find(r=>r.id===id);if(!await ask({title:isReq?"Delete this request?":"Move to the bin?",body:isReq?"It moves to the Rejected and deleted tab. You can restore it from there.":"You can restore it from the Rejected and deleted tab.",ok:isReq?"Delete":"Move to bin",danger:true}))return;return run(()=>api.binTask(id),()=>{S.drawer=null;pow(isReq?"Request deleted":"Moved to the bin")})}
+  if(a==="bulkapprove")return doBulkApprove();
+  if(a==="hidereq")return run(()=>api.hideRequest(id),()=>{S.drawer=null;pow("Removed from your list")});
+  if(a==="csvdec")return download(`Supervisor_response_log_${todayStr()}_v1.0.csv`,decCsv());
+  if(a==="saveapproval"){const d=Math.round(+val("ap_d"));if(!(d>=1&&d<=30))return setErr("aperr","Choose between 1 and 30 working days.");return run(()=>api.saveSetting("approval",{days:d}),()=>pow("Saved"))}
   if(a==="resettask"){const t=db.allTasks.find(x=>x.id===id);if(!t||!await ask({title:"Reset this task?",body:"Submissions, reviews, ratings and messages will be cleared and everyone goes back to in progress.",ok:"Reset task",danger:true}))return;
     const rc=document.getElementById("rc_"+id).checked;return run(()=>api.resetTask(id,rc,t.amount,t.unit),()=>pow("Task reset"))}
   if(a==="rmassignee"){const it=itemById(id);if(!it||!await ask({title:"Remove "+nm(it.assignee)+"?",body:"Their submission and ratings for this task will be deleted.",ok:"Remove",danger:true}))return;return run(()=>api.removeAssignee(id),()=>pow("Removed"))}
@@ -1788,6 +1899,8 @@ $app.addEventListener("click",async e=>{
 });
 $app.addEventListener("change",async e=>{
   const el=e.target;
+  if(el.id==="bkall"){document.querySelectorAll(".bk").forEach(c=>{c.checked=el.checked});return}
+  if(el.id==="teamsel"){if(!await leave()){el.value=S.team;return}S.team=el.value;S.member=null;S.drawer=null;S.hist=null;S.draft=null;S.msub="tasks";return reload()}
   if(el.id==="tmonth"){S.tmonth=el.value;return render()}
   if(el.id==="omonth"){S.oview=el.value;return}
   if(el.id==="tq"){S.tq=el.value;return render()}
@@ -1823,6 +1936,7 @@ $app.addEventListener("submit",async e=>{
   if(id==="newForm")doCreate();
   if(id==="reqForm")doPropose();
   if(id==="apprForm")doApprove(e.target.dataset.id);
+  if(id==="resendForm")doResend(e.target.dataset.id);
   if(id==="editTask"){
     const tid=e.target.dataset.id,n=Math.round(+val("en")),title=val("et").trim();
     if(!title||!(n>=1))return setErr("eterr","Enter a title and a time allowed of at least 1.");
