@@ -130,8 +130,33 @@ function taskScore(t,now){
   if(q!==null)parts.push([q,CFG.taskWeights.quality]);
   return wavg(parts);
 }
-// Member summary over their assignments (priority-weighted)
-function memberScores(items,now){
+/* ----- KPI scoring -----
+   A KPI tracks any of: time (timeliness of its tasks), quality (quality ratings), quantity (completion rate).
+   KPI score = average of the parts it tracks that have data. A person's overall = KPI scores weighted by KPI weight.
+   A task linked to several KPIs counts once in each. Tasks linked to no KPI are "other work": scored on time only, outside the overall. */
+function kpiResult(k,its,now){
+  const mine=its.filter(t=>(t.kpis||[]).includes(k.id));
+  const counted=mine.filter(t=>isAccepted(t)||isLate(t,now));
+  const den=counted.reduce((a,t)=>a+pw(t),0),num=counted.reduce((a,t)=>a+pw(t)*credit(t),0);
+  const rate=den?num/den*100:null;
+  const tl=[],ql=[];
+  mine.forEach(t=>{const s=timeliness(t,now);if(s!==null)tl.push([s,pw(t)]);const q=qualityAvg(t);if(q!==null&&isAccepted(t))ql.push([q,pw(t)])});
+  const time=k.time?wavg(tl):null,quality=k.quality?wavg(ql):null,quantity=k.quantity&&rate!==null?completionScore(rate):null;
+  const parts=[time,quality,quantity].filter(x=>x!==null);
+  return{k,n:mine.length,done:mine.filter(isAccepted).length,rate,time,quality,quantity,score:parts.length?parts.reduce((a,b)=>a+b,0)/parts.length:null};
+}
+// Member summary over their assignments (priority-weighted). kpis: the person's active KPIs (optional)
+function memberScores(items,now,kpis){
+  const sc=memberScoresBase(items,now);
+  if(!kpis||!kpis.length)return sc;
+  const ids=new Set(kpis.map(k=>k.id));
+  const rows=kpis.map(k=>kpiResult(k,items,now));
+  const kpiOverall=wavg(rows.filter(r=>r.score!==null).map(r=>[r.score,r.k.weight]));
+  const other=items.filter(t=>!(t.kpis||[]).some(id=>ids.has(id)));
+  const otl=other.map(t=>[timeliness(t,now),pw(t)]).filter(x=>x[0]!==null);
+  return{...sc,legacyOverall:sc.overall,overall:kpiOverall!==null?kpiOverall:sc.overall,kpiOverall,kpiRows:rows,otherN:other.length,otherDone:other.filter(isAccepted).length,otherTime:wavg(otl)};
+}
+function memberScoresBase(items,now){
   const counted=items.filter(t=>isAccepted(t)||isLate(t,now));
   const den=counted.reduce((a,t)=>a+pw(t),0);
   const num=counted.reduce((a,t)=>a+pw(t)*credit(t),0);

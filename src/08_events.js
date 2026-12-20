@@ -72,19 +72,19 @@ function doCreate(){
   if(!who.length)return setErr("nerr","Choose at least one person to assign the task to.");
   const after=checkedAfter();let recur=null;
   if(document.getElementById("nrc").checked){const ev=Math.round(+val("rev"));if(!(ev>=1))return setErr("nerr","Enter how often the task repeats.");recur={every:ev,unit:val("rut"),ends:val("ren")||null}}
-  run(()=>api.createTask({title,desc:val("nd").trim(),assignees:who,priority:val("np"),amount:n,unit:val("nu"),qualityOn:document.getElementById("nq").checked,after,recur}),()=>{S.tab="tasks";pow(after.length?"Task assigned, waiting for the earlier task":"Task assigned")});
+  run(()=>api.createTask({title,desc:val("nd").trim(),assignees:who,priority:val("np"),amount:n,unit:val("nu"),qualityOn:document.getElementById("nq").checked,after,recur,kpis:kpisChecked()}),()=>{S.tab="tasks";pow(after.length?"Task assigned, waiting for the earlier task":"Task assigned")});
 }
 function doPropose(){
   const title=val("rt").trim(),n=Math.round(+val("rn"));
   if(!title||!(n>=1))return setErr("rqerr","Enter a title and the time needed (at least 1).");
-  run(()=>api.propose({title,desc:val("rd").trim(),amount:n,unit:val("ru2")}),()=>{S.tab="myreq";pow("Sent to your supervisor");render()});
+  run(()=>api.propose({title,desc:val("rd").trim(),amount:n,unit:val("ru2"),kpiIds:(kpisChecked()[S.user]||[])}),()=>{S.tab="myreq";pow("Sent to your supervisor");render()});
 }
 function doApprove(id){
   const t=db.requests.find(r=>r.id===id),n=Math.round(+val("an")),who=checkedUsers(),title=val("at").trim();
   if(!title)return setErr("aerr","The title cannot be empty.");
   if(!(n>=1))return setErr("aerr","Enter a time allowed of at least 1.");
   if(!who.length)return setErr("aerr","Choose at least one person to assign the task to.");
-  run(()=>api.approve(t,{title,desc:val("ad").trim(),priority:val("ap"),amount:n,unit:val("au"),qualityOn:document.getElementById("aq").checked,assignees:who,after:checkedAfter()}),()=>{S.tab="tasks";pow("Approved and assigned");render()});
+  run(()=>api.approve(t,{title,desc:val("ad").trim(),priority:val("ap"),amount:n,unit:val("au"),qualityOn:document.getElementById("aq").checked,assignees:who,after:checkedAfter(),kpis:kpisChecked()}),()=>{S.tab="tasks";pow("Approved and assigned");render()});
 }
 function doDecline(id){
   const t=db.requests.find(r=>r.id===id),r=val("dr").trim();
@@ -100,8 +100,8 @@ async function doBulkApprove(){
   const ids=[...document.querySelectorAll(".bk:checked")].map(c=>c.value).filter(i=>db.requests.some(r=>r.id===i&&r.proposal==="pending"));
   if(!ids.length)return pow("Tick at least one request first");
   const pr=val("bkp");
-  if(!await ask({title:"Approve "+ids.length+(ids.length>1?" requests?":" request?"),body:"Each task is given to the person who suggested it, with the time they asked for, priority "+pr+", and no quality score.",ok:"Approve"}))return;
-  run(async()=>{for(const i of ids){const t=db.requests.find(r=>r.id===i);if(t)await api.approve(t,{title:t.title,desc:t.desc,priority:pr,amount:t.amount,unit:t.unit,qualityOn:false,assignees:[t.proposedBy],after:[]})}},()=>pow(ids.length+(ids.length>1?" requests approved":" request approved")));
+  if(!await ask({title:"Approve "+ids.length+(ids.length>1?" requests?":" request?"),body:"Each task is given to the person who suggested it, with the time they asked for, priority "+pr+", and the KPIs they picked (quality is scored only if one of those tracks quality).",ok:"Approve"}))return;
+  run(async()=>{for(const i of ids){const t=db.requests.find(r=>r.id===i);if(t)await api.approve(t,{title:t.title,desc:t.desc,priority:pr,amount:t.amount,unit:t.unit,qualityOn:kpiQualityOn(t.kpiIds||[]),assignees:[t.proposedBy],after:[],kpis:{[t.proposedBy]:t.kpiIds||[]}})}},()=>pow(ids.length+(ids.length>1?" requests approved":" request approved")));
 }
 async function leave(){if(S.dirty){if(!await ask({title:"Leave without saving?",body:"You have unsaved changes. A copy is kept on this device and offered back the next time you open this page.",ok:"Leave",cancel:"Stay"}))return false;S.dirty=false}return true}
 function doAsm(mode,u){
@@ -170,6 +170,13 @@ $app.addEventListener("click",async e=>{
   if(a==="bintask"){const isReq=!!db.requests.find(r=>r.id===id);if(!await ask({title:isReq?"Delete this request?":"Move to the bin?",body:isReq?"It moves to the Rejected and deleted tab. You can restore it from there.":"You can restore it from the Rejected and deleted tab.",ok:isReq?"Delete":"Move to bin",danger:true}))return;return run(()=>api.binTask(id),()=>{S.drawer=null;pow(isReq?"Request deleted":"Moved to the bin")})}
   if(a==="bulkapprove")return doBulkApprove();
   if(a==="hidereq")return run(()=>api.hideRequest(id),()=>{S.drawer=null;pow("Removed from your list")});
+  if(a==="kpiadd")return kpiModal(null,el.dataset.u);
+  if(a==="kpiedit"){const k=db.kpis.find(x=>x.id===id);if(k)kpiModal(k);return}
+  if(a==="kpidel"){const k=db.kpis.find(x=>x.id===id);if(!k||!await ask({title:"Remove this KPI?",body:'"'+k.name+'" for '+nm(k.owner)+" is deleted. Tasks linked to it stay, but stop counting toward it and become other work if they have no other KPI.",ok:"Remove",danger:true}))return;return run(()=>api.deleteKpi(id),()=>pow("KPI removed"))}
+  if(a==="kpitpl")return download(`KPI_import_template_v1.0.csv`,KPI_TEMPLATE);
+  if(a==="kpicancel"){S.kpiImp=null;return render()}
+  if(a==="kpiimport"){const im=S.kpiImp;if(!im||!im.rows.length)return;return run(()=>api.importKpis(im.rows),()=>{S.kpiImp=null;render();pow(im.rows.length+" KPIs imported")})}
+  if(a==="savekpis"){const ids=[...document.querySelectorAll(".kl_"+id+":checked")].map(x=>x.value);return run(()=>api.setItemKpis(id,ids),()=>pow("KPIs saved"))}
   if(a==="csvlogins")return download(`Tracker_logins_${todayStr()}_v1.0.csv`,loginsCsv());
   if(a==="resetpw"){const u=el.dataset.k,x=CFG.users[u];if(!x||!await ask({title:"Reset password for "+x.name+"?",body:"Their current password stops working. You will see a new one once; they must choose their own at next login.",ok:"Reset password"}))return;
     const pw=genPw(x.name);return run(()=>api.setPassword(u,pw),()=>{x.pwChanged=false;ISSUED[u]=pw;
@@ -224,6 +231,18 @@ $app.addEventListener("click",async e=>{
 });
 $app.addEventListener("change",async e=>{
   const el=e.target;
+  if(el.id==="kpifile"){
+    const f=el.files&&el.files[0];if(!f)return;
+    try{
+      let mx;
+      if(/\.xlsx?$/i.test(f.name)){if(typeof XLSX==="undefined")throw new Error("The Excel reader could not load. Save the sheet as CSV and choose that file instead.");const wb=XLSX.read(await f.arrayBuffer(),{type:"array"});mx=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{header:1,raw:false,defval:""})}
+      else mx=csvMatrix(await f.text());
+      S.kpiImp={file:f.name,...kpiParse(mx)};render();
+    }catch(err){banner(err.message||"Could not read that file.")}
+    return;
+  }
+  if(el.name==="as"){refreshKpiBox();return}
+  if(el.name==="kp"){syncKpiQuality();return}
   if(el.id==="bkall"){document.querySelectorAll(".bk").forEach(c=>{c.checked=el.checked});return}
   if(el.id==="teamsel"){if(!await leave()){el.value=S.team;return}S.team=el.value;S.member=null;S.drawer=null;S.hist=null;S.draft=null;S.msub="tasks";return reload()}
   if(el.id==="tmonth"){S.tmonth=el.value;return render()}

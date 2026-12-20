@@ -12,6 +12,8 @@ with sync_playwright() as p:
     pg.on('console',lambda m:errs.append('console:'+m.text) if m.type=='error' and 'fonts' not in m.text else None)
     pg.route('**/supabase*.js',lambda r:r.fulfill(body=fake,content_type='application/javascript'))
     pg.route('**/*supabase-js*',lambda r:r.fulfill(body=fake,content_type='application/javascript'))
+    XL=os.environ.get('XLSX_JS') or '/tmp/xl/node_modules/xlsx/dist/xlsx.mini.min.js'
+    if os.path.exists(XL): pg.route('**/xlsx*.js',lambda r:r.fulfill(body=open(XL).read(),content_type='application/javascript'))
     pg.route('**/fonts.g*/**',lambda r:r.abort())
     pg.goto('file://'+HTML)
     def login(u,pw=None,later=True):
@@ -50,7 +52,7 @@ with sync_playwright() as p:
     ok('member tabs',tabs()==['Current','Late','Completed','My requests','My scores','Assessment','Rubric'])
     pg.click('text=Request a task'); pg.fill('#rt','Prepare leave report'); pg.fill('#rd','Monthly'); pg.click('text=Send to supervisors'); toast(); logout()
     # ---- odin: approve with two people; dependency + repeat
-    login('odin'); ok('supervisor tabs',tabs()==['Tasks','Approvals','Team','Rejected and deleted','Rubric'])
+    login('odin'); ok('supervisor tabs',tabs()==['Tasks','Approvals','Team','KPIs','Rejected and deleted','Rubric'])
     nav('Approvals'); pg.click('.row:has-text("Prepare leave report")')
     ok('approve form has starts-after box',pg.locator('fieldset:has-text("Starts after")').count()==1)
     pg.check('input[name=as][value="1397/31005"]'); pg.fill('#an','3'); pg.select_option('#ap','high'); pg.click('button:has-text("Approve and assign")'); toast()
@@ -155,7 +157,7 @@ with sync_playwright() as p:
     login('odin'); nav('Approvals'); ok('HRM supervisor sees no Asgard requests',pg.locator('.row:has-text("Loki plan")').count()==0)
     nav('Team'); ok('HRM team list excludes Asgard members',pg.locator('tr.clk:has-text("Loki")').count()==0 and pg.locator('tr.clk:has-text("Hulk")').count()==0); logout()
     # Freya (Asgard supervisor)
-    login('freya',later=False); ok('supervisor tabs (Asgard)',tabs()==['Tasks','Approvals','Team','Rejected and deleted','Rubric'])
+    login('freya',later=False); ok('supervisor tabs (Asgard)',tabs()==['Tasks','Approvals','Team','KPIs','Rejected and deleted','Rubric'])
     nav('Approvals'); ok('three Asgard requests waiting, oldest first',pg.locator('.rrow').count()==3 and 'Loki plan' in pg.locator('.rrow').first.inner_text())
     ok('clock shown to supervisor',pg.locator('.row:has-text("Loki plan") .age:has-text("Respond")').count()==1)
     ok('own response stats shown',pg.locator('.msg:has-text("Your answers so far: none yet")').count()==1)
@@ -225,6 +227,96 @@ with sync_playwright() as p:
     logout(); login('loki',newpw); ok('new password works and asks the person to choose their own',pg.locator('.usercard').count()==1); logout()
     login('tony'); nav('Logins'); ok('issued passwords cleared after logout',pg.locator('tr:has-text("Loki") td[data-l=Password] code').count()==0); logout()
     login('freya',later=False); ok('supervisor has no Logins tab',pg.locator('nav >> text="Logins"').count()==0); logout()
+    # ================= KPIs =================
+    # scoring maths (pure function): two KPIs, weights 60/40
+    r=pg.evaluate("""()=>{
+      const now=Date.now();
+      const base=Date.now()-6*864e5;
+      const it=(kp,status,q)=>({kpis:kp,priority:'medium',status,startAt:base,deadlineAt:base+864e5*5,submittedAt:status==='completed'||status==='partial'?base+864e5*2:null,qualityOn:q!==undefined,ratings:q!==undefined?Object.fromEntries(CFG.criteria.map(c=>[c[0],q])):null,blocked:false,amount:5,unit:'days'});
+      const A={id:'A',weight:60,time:true,quantity:true,quality:true,name:'A',owner:'x',active:true},B={id:'B',weight:40,time:true,quantity:false,quality:false,name:'B',owner:'x',active:true};
+      const items=[it(['A'],'completed',6),it(['A','B'],'completed',4),it(['B'],'partial'),it([],'completed')];
+      const sc=memberScores(items,now,[A,B]);
+      const none=memberScores(items,now,[]);
+      return {n:sc.kpiRows.length,a:sc.kpiRows[0],b:sc.kpiRows[1],overall:sc.overall,kpiOverall:sc.kpiOverall,legacy:sc.legacyOverall,noneOverall:none.overall,noneRows:none.kpiRows===undefined,otherN:sc.otherN,otherDone:sc.otherDone}}""")
+    ok('KPI A counts tasks 1 and 2 only',r['a']['n']==2 and r['a']['done']==2)
+    ok('KPI B counts tasks 2 and 3 (task 2 counts in both KPIs)',r['b']['n']==2 and r['b']['done']==2)
+    ok('KPI A quality averages 6 and 4 = 5',abs(r['a']['quality']-5)<1e-9)
+    ok('KPI A quantity: both completed -> 100% -> score 6',r['a']['quantity']==6)
+    ok('KPI B ignores quality and quantity (not tracked)',r['b']['quality'] is None and r['b']['quantity'] is None)
+    ok('KPI score = average of tracked parts',abs(r['a']['score']-(r['a']['time']+r['a']['quality']+r['a']['quantity'])/3)<1e-9 and abs(r['b']['score']-r['b']['time'])<1e-9)
+    ok('overall = KPI scores weighted 60/40',abs(r['overall']-(r['a']['score']*.6+r['b']['score']*.4))<1e-9)
+    ok('unlinked task is other work and outside the overall',r['otherN']==1 and r['otherDone']==1)
+    ok('no KPIs: old scoring untouched',r['noneRows'] and r['noneOverall'] is not None and r['noneOverall']==r['legacy'])
+
+    # --- import, as superadmin viewing HRM
+    login('tony'); nav('KPIs')
+    ok('KPIs tab lists team members',pg.locator('h2.sec:has-text("Thor Member")').count()==1)
+    csv=b'Staff ID,Name,KPI,Tracks,Weight,Description\nthor,Thor Member,Plans,"Time, Quality, Quantity",60,Write the plans\nthor,,Reports,Time,40,\nnobody,,Ghost,Time,1,\nthor,,Empty tracks,,1,\n1397/31005,,Audit,quality,2,\n'
+    pg.set_input_files('#kpifile',files=[{'name':'kpis.csv','mimeType':'text/csv','buffer':csv}]); pg.wait_for_selector('button[data-act=kpiimport]')
+    txt=pg.inner_text('.box:has(#kpifile)'); ok('preview: 3 KPIs ready for 2 people, 2 rows skipped','3 KPIs ready for 2 people (3 new, 0 to update)' in txt and '2 rows skipped' in txt)
+    ok('skipped rows explained',('No team member found for "nobody"' in txt) and ('say what it tracks' in txt))
+    pg.click('button[data-act=kpiimport]'); toast()
+    ok('imported KPIs shown under the person',pg.locator('tr:has-text("Plans"):has-text("Time, Quantity, Quality")').count()==1 and pg.locator('tr:has-text("Reports")').count()==1)
+    ok('weight shares shown',pg.locator('tr:has-text("Plans") td[data-l=Weight]').inner_text().replace(' ','')=='60(60%)')
+    # re-import updates instead of duplicating
+    csv2=b'Staff ID,KPI,Tracks,Weight\nthor,Plans,"Time, Quality",70\n'
+    pg.set_input_files('#kpifile',files=[{'name':'again.csv','mimeType':'text/csv','buffer':csv2}]); pg.wait_for_selector('button[data-act=kpiimport]')
+    ok('preview says update',('0 new, 1 to update' in pg.inner_text('.box:has(#kpifile)'))); pg.click('button[data-act=kpiimport]'); toast()
+    ok('updated, not duplicated',pg.locator('tr:has-text("Plans")').count()==1 and pg.locator('tr:has-text("Plans") td[data-l=Tracks]').inner_text()=='Time, Quality')
+    # xlsx import (leading-zero-safe ID matching, first sheet)
+    if os.path.exists(XL):
+        import openpyxl,io
+        wb=openpyxl.Workbook(); ws=wb.active; ws.append(['Staff ID','KPI','Tracks','Weight']); ws.append(['thor','Excel KPI','Quantity',5]); bio=io.BytesIO(); wb.save(bio)
+        pg.set_input_files('#kpifile',files=[{'name':'kpis.xlsx','mimeType':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet','buffer':bio.getvalue()}]); pg.wait_for_selector('button[data-act=kpiimport]')
+        ok('xlsx file read',('1 KPI ready for 1 people (1 new' in pg.inner_text('.box:has(#kpifile)'))); pg.click('button[data-act=kpicancel]')
+    # add and edit through the form
+    pg.click('button[data-act=kpiadd][data-u=thor]'); pg.wait_for_selector('#kpiForm'); pg.fill('#kp_n','Hand made'); pg.uncheck('#kp_t'); pg.click('#kpiForm button[type=submit]')
+    ok('empty tracking is refused',pg.inner_text('#kperr').startswith('Choose at least one'))
+    pg.check('#kp_l'); pg.click('#kpiForm button[type=submit]'); toast()
+    ok('hand-made KPI saved (quality only)',pg.locator('tr:has-text("Hand made") td[data-l=Tracks]').inner_text()=='Quality')
+    pg.click('tr:has-text("Hand made") button[data-act=kpiedit]'); pg.wait_for_selector('#kpiForm'); pg.fill('#kp_w','3'); pg.click('#kpiForm button[type=submit]'); toast()
+    ok('edit saves weight',pg.locator('tr:has-text("Hand made") td[data-l=Weight]').inner_text().startswith('3'))
+    # --- link on task creation; quality follows the KPI
+    nav('Tasks'); pg.click('text=New task'); pg.fill('#nt','KPI linked task'); 
+    ok('picker waits for a person',pg.locator('#kpibox:has-text("Choose who the task is for")').count()==1)
+    pg.check('input[name=as][value=thor]')
+    ok('picker shows thor KPIs',pg.locator('input[name=kp]').count()==3)
+    pg.locator('label:has-text("Plans") input[name=kp]').check()
+    ok('KPI tracking quality switches quality on',pg.locator('#nq').is_checked())
+    pg.locator('label:has-text("Plans") input[name=kp]').uncheck(); pg.locator('label:has-text("Reports") input[name=kp]').check()
+    ok('KPI without quality switches it off again',not pg.locator('#nq').is_checked())
+    pg.locator('label:has-text("Plans") input[name=kp]').check(); pg.click('text=Assign task'); toast()
+    ok('task linked to two KPIs saved',pg.evaluate("db.tasks.find(t=>t.title==='KPI linked task').items[0].kpis.length")==2)
+    ok('quality scoring on for that task',pg.evaluate("db.tasks.find(t=>t.title==='KPI linked task').items[0].qualityOn")==True)
+    # task without KPI shown as other work
+    pg.click('.row:has-text("KPI linked task")'); pg.wait_for_selector('.drawer')
+    ok('task detail names the KPIs',pg.locator('.drawer dd:has-text("Plans")').count()==1 and pg.locator('.drawer dd:has-text("Reports")').count()==1)
+    pg.locator('.drawer .box:has(button[data-act=savekpis]) label:has-text("Plans") input').uncheck()
+    pg.click('button[data-act=savekpis]'); toast()
+    ok('supervisor can edit links afterwards',pg.evaluate("db.tasks.find(t=>t.title==='KPI linked task').items[0].kpis.length")==1)
+    pg.keyboard.press('Escape'); pg.wait_for_timeout(100)
+    # member view
+    logout(); login('thor','MyNewPass#77',later=False)
+    nav('My scores'); ok('member sees KPI score table',pg.locator('h2:has-text("KPI scores")').count()==1 and pg.locator('table tr:has-text("Plans")').count()==1)
+    ok('overall tile explains KPI weighting',pg.locator('.tile:has-text("weighted by each KPI")').count()==1 or pg.locator('.tile:has-text("No KPI has a score yet")').count()==1)
+    # member proposes with KPI
+    nav('Current'); pg.click('text=Request a task'); pg.fill('#rt','Member KPI request'); ok('member picks from own KPIs',pg.locator('#kpibox input[name=kp]').count()>=3)
+    pg.locator('#kpibox label:has-text("Plans") input').check(); pg.click('text=Send to supervisors'); toast()
+    ok('request keeps the KPI choice',pg.evaluate("db.requests.find(r=>r.title==='Member KPI request').kpiIds.length")==1)
+    logout()
+    login('tony'); nav('Approvals'); pg.click('.row:has-text("Member KPI request")')
+    ok('approval form pre-ticks the requested KPI and quality',pg.locator('#apprForm input[name=kp]:checked').count()==1 and pg.locator('#aq').is_checked())
+    pg.click('button:has-text("Approve and assign")'); toast()
+    ok('approved task carries the KPI link',pg.evaluate("db.tasks.find(t=>t.title==='Member KPI request').items[0].kpis.length")==1)
+    # remove a KPI
+    nav('KPIs'); pg.click('tr:has-text("Hand made") button[data-act=kpidel]'); pg.wait_for_selector('#modal .mbox'); pg.click('#modal [data-m=yes]'); toast()
+    ok('KPI removed',pg.locator('tr:has-text("Hand made")').count()==0)
+    # a person without KPIs behaves as before
+    nav('Tasks'); pg.click('text=New task'); pg.check('input[name=as][value=tony]')
+    ok('person without KPIs: picker says other work',pg.locator('#kpibox:has-text("has no KPIs yet")').count()==1)
+    pg.keyboard.press('Escape'); logout()
+    # supervisor of another team never sees these KPIs
+    login('freya',later=False); nav('KPIs'); ok('other-team supervisor sees no HRM KPIs',pg.locator('tr:has-text("Plans")').count()==0); logout()
     print('ERRORS:',errs)
     print('RESULT',sum(res),'/',len(res))
     b.close()

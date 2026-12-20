@@ -2,7 +2,7 @@
 
 Task tracker with built-in performance scoring (completion rate, timeliness, quality on a 1-6 scale) and a monthly soft assessment, used by the Head Office HRM team.
 
-- `index.html` is the app (v1.0). It is built from `src/` by `sh build.sh`; edit the parts in `src/`, rebuild, commit both. It signs in and stores data in Supabase. The Supabase URL and publishable key are at the top of `src/04_api.js`. The publishable key is public by design; never put the secret or service_role key in the app.
+- `index.html` is the app (v1.1). It is built from `src/` by `sh build.sh`; edit the parts in `src/`, rebuild, commit both. It signs in and stores data in Supabase. The Supabase URL and publishable key are at the top of `src/04_api.js`. The publishable key is public by design; never put the secret or service_role key in the app.
 - `supabase/` holds the numbered migrations (below). `tests/` holds the browser test suite (see `tests/README.md`).
 
 ## Database run order
@@ -17,6 +17,7 @@ Run these in the Supabase SQL Editor, in order. Each is safe to re-run on a proj
 | `005_hrm_team_v1.0.sql` | Superadmin role, two supervisors, bin, activity log, task reset, password reset |
 | `006_features_v1.0.sql` | Blind ratings, settings, assessment window, working calendar, old and new values in the activity log, dependencies, recurring tasks, password-change flag |
 | `007_teams_approvals_v1.0.sql` | Teams (HRM, Asgard), team-scoped access, supervisor approve/edit/reject of member requests, rejected and deleted tab, 3-working-day supervisor response clock and the `task_decisions` log |
+| `008_kpis_v1.0.sql` | KPIs per person (what each tracks: time, quantity, quality; weight) and links from tasks to KPIs |
 | local seed | `HRM_seed_users_v1.2.sql`: the 21 real accounts. Generated outside the repository (staff IDs and initial passwords), listed in `.gitignore`. Never commit it. Run it after 007 |
 | local seed | `Asgard_seed_users_v1.0.sql`: test team Asgard (odin supervisor; thor, loki, hella, hulk members; password = username). Also kept out of the repository. Delete the team before real use |
 
@@ -33,7 +34,7 @@ Run these in the Supabase SQL Editor, in order. Each is safe to re-run on a proj
 
 ## Supabase setup
 1. Create a Supabase project.
-2. SQL Editor: run 001 to 007 in order, then the two local seeds (HRM, then Asgard).
+2. SQL Editor: run 001 to 008 in order, then the two local seeds (HRM, then Asgard).
 3. Project Settings > API: note the Project URL and the publishable key (already set in `src/04_api.js` for the live project).
 4. Authentication > Providers > Email: turn off "Confirm email".
 

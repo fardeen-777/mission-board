@@ -76,7 +76,7 @@ function supDiffKs(d){
 /* Monthly picture for one person: task score for tasks due that month next to the assessment's final average */
 const monthItems=(emp,m)=>db.items.filter(i=>i.assignee===emp&&!i.blocked&&ymd(i.deadlineAt).slice(0,7)===m);
 function monthScores(emp,month){
-  const its=monthItems(emp,month),sc=its.length?memberScores(its,Date.now()):null,a=asmFor(emp,month);
+  const its=monthItems(emp,month),sc=its.length?scoresFor(its,Date.now(),emp):null,a=asmFor(emp,month);
   let soft=null,prov=false,fs=null;
   if(a&&canSeeFinal(a)){fs=asmSummary(finalScores(visSups(a)));if(fs.count>0){soft=fs.avg;prov=fs.count<10||!a.allSigned}}
   const task=sc?sc.overall:null,M=CFG.monthly;

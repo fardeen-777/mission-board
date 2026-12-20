@@ -13,3 +13,5 @@ overview, CSV and JSON export, settings, activity history with old and new value
 
 The fake backend is a model, not the database. Changes to a migration need the same change in `fake_supabase.js`,
 and the migration itself should be tried on a scratch Supabase project before production.
+
+The KPI import tests read an .xlsx file. The browser needs the SheetJS script, which the test serves from `node_modules`: run `npm i xlsx@0.18.5` in a scratch folder and set `XLSX_JS` to its `dist/xlsx.mini.min.js` (default `/tmp/xl/node_modules/xlsx/dist/xlsx.mini.min.js`). Without it, the xlsx check is skipped. `openpyxl` is needed for that check.

@@ -1,6 +1,6 @@
 <script>
 /* ===== State and helpers ===== */
-let db={tasks:[],items:[],requests:[],assess:[],allTasks:[],bin:{tasks:[],requests:[],assess:[]},activity:[],recurrences:[],decisions:[],teams:[],taskTitle:{}};
+let db={tasks:[],items:[],requests:[],assess:[],allTasks:[],bin:{tasks:[],requests:[],assess:[]},activity:[],recurrences:[],decisions:[],teams:[],kpis:[],taskTitle:{}};
 let S={user:null,tab:"tasks",member:null,msub:"tasks",amonth:null,pmonth:null,hist:null,hq:"",af:"all",aq:"",draft:null,dirty:false,drawer:null,err:"",booting:true,banner:"",astep:"a",info:{},tq:"",tsort:{k:"name",dir:1},tf:"all",tmonth:null,oview:null,restore:null};
 const $app=document.getElementById("app");
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -78,11 +78,20 @@ function requestRow(t,showWho){
   <span><span class="t">${esc(t.title)}</span><span class="meta">${showWho?`<span>${av(t.proposedBy)}${esc(nm(t.proposedBy))}</span>`:""}<span>Suggested time ${timeText(t)}</span>${clock}${why}</span></span>
   <span class="pill ${st.c}">${st.l}</span></button>`;
 }
+const kpisOf=u=>db.kpis.filter(k=>k.owner===u&&k.active);
+const scoresFor=(items,now,u)=>memberScores(items,now,kpisOf(u));
+const kpiTracks=k=>[k.time?"Time":"",k.quantity?"Quantity":"",k.quality?"Quality":""].filter(Boolean).join(", ")||"Nothing";
+function kpiTable(sc){
+  if(!sc.kpiRows)return "";
+  const tw=sc.kpiRows.reduce((a,r)=>a+r.k.weight,0);
+  const c=(v,txt)=>v===null||v===undefined?'<span class="hint">not tracked</span>':(txt||f1(v));
+  return `<h2 class="sec">KPI scores</h2><div class="tblwrap"><table class="team rcards"><thead><tr><th>KPI</th><th>Share</th><th>Tasks done</th><th>Time</th><th>Quality</th><th>Quantity</th><th>KPI score</th></tr></thead><tbody>${sc.kpiRows.map(r=>`<tr><td data-l="KPI"><b>${esc(r.k.name)}</b><br><span class="hint">Tracks ${esc(kpiTracks(r.k))}</span></td><td data-l="Share">${Math.round(r.k.weight/tw*100)}%</td><td data-l="Tasks done">${r.done} of ${r.n}</td><td data-l="Time">${r.k.time?c(r.time):'<span class="hint">not tracked</span>'}</td><td data-l="Quality">${r.k.quality?c(r.quality):'<span class="hint">not tracked</span>'}</td><td data-l="Quantity">${r.k.quantity?c(r.quantity,r.rate===null?"n/a":Math.round(r.rate)+"% · "+r.quantity):'<span class="hint">not tracked</span>'}</td><td data-l="KPI score"><b>${f1(r.score)}</b></td></tr>`).join("")}${sc.otherN?`<tr><td data-l="KPI"><b>Other work</b><br><span class="hint">Tasks not linked to a KPI. Time only, not in the overall.</span></td><td data-l="Share">-</td><td data-l="Tasks done">${sc.otherDone} of ${sc.otherN}</td><td data-l="Time">${f1(sc.otherTime)}</td><td data-l="Quality">-</td><td data-l="Quantity">-</td><td data-l="KPI score">-</td></tr>`:""}</tbody></table></div>`;
+}
 function summaryTiles(sc){
   return `<div class="sum">
-  <div class="tile"><div class="k">Overall score</div><div class="v">${f1(sc.overall)}</div>${pips(sc.overall)}<div class="s">Average of task score and completion score</div></div>
+  <div class="tile"><div class="k">Overall score</div><div class="v">${f1(sc.overall)}</div>${pips(sc.overall)}<div class="s">${sc.kpiRows?(sc.kpiOverall===null?"No KPI has a score yet, so the task and completion average is shown":"KPI scores, weighted by each KPI's share"):"Average of task score and completion score"}</div></div>
   <div class="tile"><div class="k">Task score</div><div class="v">${f1(sc.taskAvg)}</div>${pips(sc.taskAvg)}<div class="s">Timeliness ${f1(sc.timeliness)} · Quality ${f1(sc.quality)}</div></div>
-  <div class="tile"><div class="k">Completion</div><div class="v">${sc.rate===null?"n/a":Math.round(sc.rate)+"%"}</div>${pips(sc.rateScore)}<div class="s">Completion score ${sc.rateScore===null?"n/a":sc.rateScore+" of 6"}</div></div></div>`;
+  <div class="tile"><div class="k">Completion</div><div class="v">${sc.rate===null?"n/a":Math.round(sc.rate)+"%"}</div>${pips(sc.rateScore)}<div class="s">Completion score ${sc.rateScore===null?"n/a":sc.rateScore+" of 6"}</div></div></div>`+kpiTable(sc);
 }
 function scoreTable(items){
   const now=Date.now();
@@ -96,7 +105,7 @@ function scoreTable(items){
 }
 
 /* ===== Shell ===== */
-const TITLES={tasks:"Tasks",requests:"Approvals",members:"Team",pending:"Pending",history:"Task history",activity:"Activity",bin:"Rejected and deleted",responses:"Supervisor responses",logins:"Logins",mywork:"My work",myasm:"My assessment",current:"Current tasks",late:"Late tasks",completed:"Completed tasks",myreq:"My requests",score:"My scores",asm:"Monthly assessment",rubric:"Rubric",overview:"Overview",settings:"Settings"};
+const TITLES={tasks:"Tasks",requests:"Approvals",members:"Team",pending:"Pending",history:"Task history",activity:"Activity",bin:"Rejected and deleted",responses:"Supervisor responses",logins:"Logins",kpis:"KPIs",mywork:"My work",myasm:"My assessment",current:"Current tasks",late:"Late tasks",completed:"Completed tasks",myreq:"My requests",score:"My scores",asm:"Monthly assessment",rubric:"Rubric",overview:"Overview",settings:"Settings"};
 function render(){
   if(S.booting){$app.innerHTML=`<div class="login"><div class="login-card">${EMB}<h1>Performance Tracker</h1><p class="hint">Loading...</p></div></div>`;return}
   if(!S.user){$app.innerHTML=loginView();return}

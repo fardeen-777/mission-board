@@ -13,16 +13,16 @@ function binCount(){return db.bin.tasks.length+db.bin.requests.length+db.bin.ass
 function pendCount(){return pendingReqs().length+awaitingReview().length}
 function supTabs(k){
   if(isAdmin()){
-    const l=[["pending","Pending",pendCount()],["overview","Overview"],["tasks","Tasks",db.tasks.length],["requests","Approvals",pendingReqs().length],["members","Team",members().length]];
+    const l=[["pending","Pending",pendCount()],["overview","Overview"],["tasks","Tasks",db.tasks.length],["requests","Approvals",pendingReqs().length],["members","Team",members().length],["kpis","KPIs",db.kpis.length]];
     if(isMem()&&ownTeam()){l.push(["mywork","My work"],["myasm","My assessment"])}
     l.push(["history","Task history"],["activity","Activity"],["bin","Rejected and deleted",binCount()],["responses","Supervisor responses"],["logins","Logins"],["rubric","Rubric"],["settings","Settings"]);
     return tabsHtml(l,k);
   }
-  return tabsHtml([["tasks","Tasks",db.tasks.length],["requests","Approvals",pendingReqs().length],["members","Team",members().length],["bin","Rejected and deleted",binCount()],["rubric","Rubric"]],k);
+  return tabsHtml([["tasks","Tasks",db.tasks.length],["requests","Approvals",pendingReqs().length],["members","Team",members().length],["kpis","KPIs",db.kpis.length],["bin","Rejected and deleted",binCount()],["rubric","Rubric"]],k);
 }
 function supView(){
   const now=Date.now(),admin=isAdmin();
-  const ok=admin?["pending","overview","tasks","requests","members",...(ownTeam()?["mywork","myasm"]:[]),"history","activity","bin","responses","logins","rubric","settings"]:["tasks","requests","members","bin","rubric"];
+  const ok=admin?["pending","overview","tasks","requests","members","kpis",...(ownTeam()?["mywork","myasm"]:[]),"history","activity","bin","responses","logins","rubric","settings"]:["tasks","requests","members","kpis","bin","rubric"];
   const k=ok.includes(S.tab)?S.tab:(admin?"pending":"tasks");
   const tabs=supTabs(k);
   if(k==="rubric")return tabs+rubricView();
@@ -33,11 +33,12 @@ function supView(){
   if(k==="activity")return tabs+activityView();
   if(k==="bin")return tabs+binView();
   if(k==="responses")return tabs+responsesView();
+  if(k==="kpis")return tabs+kpisView();
   if(k==="logins")return tabs+loginsView();
   if(k==="myasm")return tabs+asmView(S.user);
   if(k==="mywork"){
     const mine=db.items.filter(t=>t.assignee===S.user).sort((a,b)=>a.deadlineAt-b.deadlineAt);
-    return tabs+summaryTiles(memberScores(mine,now))+`<h2 class="sec">My tasks</h2><div class="list">${mine.length?mine.map(itemRow).join(""):'<div class="empty">No tasks assigned to you.</div>'}</div><h2 class="sec">My scores</h2>${scoreTable(mine)}`;
+    return tabs+summaryTiles(scoresFor(mine,now,S.user))+`<h2 class="sec">My tasks</h2><div class="list">${mine.length?mine.map(itemRow).join(""):'<div class="empty">No tasks assigned to you.</div>'}</div><h2 class="sec">My scores</h2>${scoreTable(mine)}`;
   }
   if(k==="members"){
     if(S.member){
@@ -47,7 +48,7 @@ function supView(){
       if(S.msub==="asm")return tabs+back+sub+asmView(S.member);
       const pw=admin?`<h2 class="sec">Account</h2><div class="box"><h3>Reset password</h3><p class="hint" style="margin:0">Staff ID (username): <b>${esc(S.member)}</b>. The new password works immediately. ${esc(short(S.member))} is not asked to change it.</p>
         <div class="two"><label for="npw">New password<input id="npw" type="text" autocomplete="off"></label><span></span></div><div class="err" id="pwerr"></div><button class="btn" data-act="setpw" data-k="${esc(S.member)}">Set password</button></div>`:"";
-      return tabs+back+sub+summaryTiles(memberScores(its,now))+
+      return tabs+back+sub+summaryTiles(scoresFor(its,now,S.member))+
         `<h2 class="sec">Tasks</h2><div class="list">${its.length?its.map(itemRow).join(""):'<div class="empty">No tasks assigned.</div>'}</div><h2 class="sec">Scores</h2>${scoreTable(its)}`+pw;
     }
     return tabs+teamView(now);
@@ -62,7 +63,7 @@ function supView(){
 /* ----- Team table: search, sort, filter, month ----- */
 function teamRows(month,now){
   return members().map(([m,u])=>{
-    const its=db.items.filter(t=>t.assignee===m),sc=memberScores(its,now);
+    const its=db.items.filter(t=>t.assignee===m),sc=scoresFor(its,now,m);
     const a=asmFor(m,month),as=asmStatus(a),ms=monthScores(m,month);
     return{m,u,name:u.name,des:u.designation,prog:its.filter(t=>!t.blocked&&!isAccepted(t)&&!isLate(t,now)).length,late:its.filter(t=>isLate(t,now)).length,done:its.filter(isAccepted).length,
       overall:sc.overall,rate:sc.rate,as,a,soft:ms.soft,prov:ms.prov,total:ms.total,mtask:ms.task,diff:a?supDiffKs(a).length:0,pw:!!u.pwChanged};
@@ -228,7 +229,7 @@ function csvCell(x){x=x===null||x===undefined?"":String(x);return /[",\n]/.test(
 function monthCsvRows(m){
   const now=Date.now(),sl=sups();
   return members().map(([u,x])=>{
-    const its=monthItems(u,m),sc=its.length?memberScores(its,now):null,ms=monthScores(u,m),a=ms.a;
+    const its=monthItems(u,m),sc=its.length?scoresFor(its,now,u):null,ms=monthScores(u,m),a=ms.a;
     const per=sl.map(([s])=>{const c=a&&a.sups[s];const f=c?asmSummary(c.scores):null;return f&&f.count?f.avg:null});
     const sf=a?asmSummary(a.self):null,fs=ms.fs;
     return[x.staffId,x.name,x.designation,m,its.length,sc?sc.accepted:"",its.filter(i=>isLate(i,now)).length,sc?sc.overall:"",sc&&sc.rate!==null?Math.round(sc.rate):"",sc?sc.timeliness:"",sc?sc.quality:"",
@@ -331,7 +332,7 @@ function memView(){
   if(k==="late")return tabs+list(late,"No late tasks.");
   if(k==="completed")return tabs+list(done,"Completed tasks will appear here after a supervisor accepts them.");
   if(k==="myreq")return tabs+bar+`<div class="list">${db.requests.length?db.requests.map(r=>requestRow(r,false)).join(""):'<div class="empty">You have not requested any tasks. Requests go to your supervisors, who assign them to you once approved.</div>'}</div>`;
-  return tabs+summaryTiles(memberScores(mine,now))+scoreTable(mine);
+  return tabs+summaryTiles(scoresFor(mine,now,S.user))+scoreTable(mine);
 }
 /* ===== Drawer ===== */
 function likertHtml(id,pre){
@@ -368,6 +369,7 @@ function newTaskForm(){
   <label for="nn">Time allowed<input id="nn" type="number" min="1" step="1" value="5" required></label></div>
   <label for="nu">Unit<select id="nu">${unitOpts("days")}</select></label>
   ${timeHint()}
+  ${kpiPickHtml([],[])}
   <label class="sw" for="nq"><input id="nq" type="checkbox"> Score quality on this task</label>
   ${afterBoxes()}
   <label class="sw" for="nrc"><input id="nrc" type="checkbox" data-act="rectoggle"> Repeat this task</label>
@@ -383,6 +385,7 @@ function requestForm(){
   <label for="rd">Description<textarea id="rd"></textarea></label>
   <div class="two"><label for="rn">Time needed<input id="rn" type="number" min="1" step="1" value="5" required></label>
   <label for="ru2">Unit<select id="ru2">${unitOpts("days")}</select></label></div>
+  ${kpisOf(S.user).length?kpiPickHtml([S.user],[]):""}
   <div class="err" id="rqerr"></div><button class="btn primary" type="submit">Send to supervisors</button></form>`;
 }
 const CHG={title:"Title",description:"Description",amount:"Time",unit:"Unit"};
@@ -411,7 +414,8 @@ function proposalDetail(t){
     <label for="an">Time allowed<input id="an" type="number" min="1" step="1" value="${t.amount}" required></label></div>
     <label for="au">Unit<select id="au">${unitOpts(t.unit)}</select></label>
     ${assigneeBoxes([t.proposedBy])}
-    <label class="sw" for="aq"><input id="aq" type="checkbox"> Score quality on this task</label>
+    ${kpiPickHtml([t.proposedBy],t.kpiIds||[])}
+    <label class="sw" for="aq"><input id="aq" type="checkbox"${kpiQualityOn(t.kpiIds||[])?" checked":""}> Score quality on this task</label>
     ${afterBoxes()}
     <div class="err" id="aerr"></div><button class="btn primary" type="submit">Approve and assign</button></form>
     <div class="box"><h3>Reject</h3><label for="dr">Reason for the member<textarea id="dr"></textarea></label><div class="err" id="derr"></div><button class="btn danger" data-act="decline" data-id="${t.id}">Reject request</button></div>`+delReqBox(t);
@@ -452,7 +456,8 @@ function itemSection(t,it,sup,showName){
   const now=Date.now(),s=stateOf(it,now),id=it.id;
   let h=`<section class="box"${showName?"":' style="border:0;padding:0;background:none"'}>`;
   if(showName)h+=`<div style="display:flex;align-items:center;gap:8px;justify-content:space-between"><div class="who-line">${av(it.assignee)}<h3 style="margin:0">${esc(nm(it.assignee))}</h3></div><span class="pill ${s.c}">${s.l}</span></div>`;
-  h+=`<dl class="kv"><dt>Assigned on</dt><dd>${fmtDT(it.startAt)}</dd><dt>Deadline</dt><dd>${fmtDue(it)}${it.extensions.length?` (extended ${it.extensions.length}×)`:""}</dd><dt>Quality scored</dt><dd>${it.qualityOn?"Yes":"No"}</dd><dt>Revisions</dt><dd>${it.revisions}</dd>${it.submittedAt?`<dt>Submitted</dt><dd>${fmtDT(it.submittedAt)}</dd>`:""}</dl>`;
+  h+=`<dl class="kv"><dt>Assigned on</dt><dd>${fmtDT(it.startAt)}</dd><dt>Deadline</dt><dd>${fmtDue(it)}${it.extensions.length?` (extended ${it.extensions.length}×)`:""}</dd><dt>KPIs</dt><dd>${esc(kpiNames(it.kpis||[]).join(", ")||"Other work (time only)")}</dd><dt>Quality scored</dt><dd>${it.qualityOn?"Yes":"No"}</dd><dt>Revisions</dt><dd>${it.revisions}</dd>${it.submittedAt?`<dt>Submitted</dt><dd>${fmtDT(it.submittedAt)}</dd>`:""}</dl>`;
+  if(sup)h+=kpiLinkBox(it);
   if(it.blocked){
     const pre=t.after.filter(p=>!p.done).map(p=>p.title);
     h+=`<div class="box"><h3>Waiting for an earlier task</h3><p class="hint" style="margin:0">This task starts when ${esc(pre.join(", ")||"the earlier task")} is accepted. The deadline is counted from that moment.</p></div>`;
@@ -536,5 +541,120 @@ function loginsCsv(){
   const rows=[["Name","Username","Team","Role","Password status","Temporary password issued this session"]];
   loginRows().forEach(r=>rows.push([r.name,r.u,r.team,r.role,r.changed?"Changed by the person":"First password, not changed yet",r.issued]));
   return "\ufeff"+rows.map(r=>r.map(csvCell).join(",")).join("\r\n");
+}
+
+/* ----- KPIs: picker used on task forms, the link editor in a task, and the KPIs tab ----- */
+const kpiNames=ids=>ids.map(i=>(db.kpis.find(k=>k.id===i)||{}).name).filter(Boolean);
+const kpiQualityOn=ids=>ids.some(i=>{const k=db.kpis.find(x=>x.id===i);return k&&k.quality});
+function kpiPickHtml(users,checked){
+  const blocks=users.map(u=>{const ks=kpisOf(u);return ks.length?`<div class="kgrp"><b>${esc(nm(u))}</b>${ks.map(k=>`<label class="sw"><input type="checkbox" name="kp" value="${k.id}" data-owner="${esc(u)}" data-q="${k.quality?1:0}"${checked.includes(k.id)?" checked":""}> ${esc(k.name)} <span class="hint">${esc(kpiTracks(k))}</span></label>`).join("")}</div>`:`<div class="hint">${esc(nm(u))} has no KPIs yet, so this task counts as other work.</div>`}).join("");
+  return `<fieldset class="pick" id="kpibox"><legend>KPIs this task counts toward</legend>${blocks||'<span class="hint">Choose who the task is for to see their KPIs.</span>'}<span class="hint">Pick none to count it as other work (scored on time only). A KPI that tracks quality switches on the quality score.</span></fieldset>`;
+}
+const kpisChecked=()=>{const m={};document.querySelectorAll('input[name="kp"]:checked').forEach(x=>{(m[x.dataset.owner]=m[x.dataset.owner]||[]).push(x.value)});return m};
+function refreshKpiBox(){
+  const box=document.getElementById("kpibox");if(!box)return;
+  const keep=[...document.querySelectorAll('input[name="kp"]:checked')].map(x=>x.value);
+  box.outerHTML=kpiPickHtml(checkedUsers(),keep);syncKpiQuality();
+}
+function syncKpiQuality(){
+  const boxes=[...document.querySelectorAll('input[name="kp"]')];if(!boxes.length)return;
+  const q=document.getElementById("nq")||document.getElementById("aq");
+  if(q)q.checked=boxes.some(x=>x.checked&&x.dataset.q==="1");
+}
+function kpiLinkBox(it){
+  const ks=kpisOf(it.assignee);if(!ks.length)return "";
+  const id=it.id;
+  return `<div class="box"><h3>KPIs for ${esc(nm(it.assignee))}</h3>${ks.map(k=>`<label class="sw"><input type="checkbox" class="kl_${id}" value="${k.id}"${(it.kpis||[]).includes(k.id)?" checked":""}> ${esc(k.name)} <span class="hint">${esc(kpiTracks(k))}</span></label>`).join("")}<p class="hint" style="margin:0">Linking a KPI that tracks quality does not switch quality on by itself here; use the quality setting for that.</p><button class="btn" data-act="savekpis" data-id="${id}">Save KPIs</button></div>`;
+}
+function kpiRowsHtml(u){
+  const ks=db.kpis.filter(k=>k.owner===u),tw=ks.filter(k=>k.active).reduce((a,k)=>a+k.weight,0);
+  if(!ks.length)return `<tr><td colspan="6" class="hint">No KPIs yet.</td></tr>`;
+  return ks.map(k=>`<tr><td data-l="KPI"><b>${esc(k.name)}</b>${k.desc?`<br><span class="hint">${esc(k.desc)}</span>`:""}</td><td data-l="Tracks">${esc(kpiTracks(k))}</td><td data-l="Weight">${k.weight}${k.active&&tw?` <span class="hint">(${Math.round(k.weight/tw*100)}%)</span>`:""}</td><td data-l="Tasks">${db.items.filter(i=>(i.kpis||[]).includes(k.id)).length}</td><td data-l="Status">${k.active?"Active":"Paused"}</td><td><button class="btn" data-act="kpiedit" data-id="${k.id}">Edit</button> <button class="btn danger" data-act="kpidel" data-id="${k.id}">Remove</button></td></tr>`).join("");
+}
+function kpiImportBox(){
+  const im=S.kpiImp;
+  let h=`<div class="box"><h3>Import from Excel or CSV</h3><p class="hint" style="margin:0">One row per KPI with these columns: <b>Staff ID</b>, <b>KPI</b>, <b>Tracks</b> (any of time, quantity, quality, separated by commas), <b>Weight</b> (optional, default 1), <b>Description</b> (optional). A Name column is allowed and used if the Staff ID is missing. New KPIs are added; a KPI with the same name for the same person is updated; nothing is deleted.</p>
+  <div class="bar" style="margin:0"><input id="kpifile" type="file" accept=".csv,.xlsx,.xls"><button class="btn" data-act="kpitpl">Download template (CSV)</button></div>`;
+  if(im){
+    h+=`<div class="msg"><b>${esc(im.file)}</b>: ${im.rows.length} KPI${im.rows.length===1?"":"s"} ready for ${new Set(im.rows.map(r=>r.owner)).size} people (${im.newN} new, ${im.updN} to update)${im.errors.length?`, ${im.errors.length} row${im.errors.length===1?"":"s"} skipped`:""}.</div>`;
+    if(im.errors.length)h+=`<div class="msg bad-t"><b>Skipped rows</b><br>${im.errors.slice(0,15).map(e=>`Row ${e.row}: ${esc(e.msg)}`).join("<br>")}${im.errors.length>15?`<br>and ${im.errors.length-15} more`:""}</div>`;
+    h+=`<div class="bar" style="margin:0">${im.rows.length?`<button class="btn primary" data-act="kpiimport">Import ${im.rows.length} KPI${im.rows.length===1?"":"s"}</button>`:""}<button class="btn" data-act="kpicancel">Cancel</button></div>`;
+  }
+  return h+`</div>`;
+}
+function kpisView(){
+  const mem=members();
+  return `<p class="hint" style="margin-top:0">A KPI says what is measured for a person. <b>Time</b>: how quickly its tasks are done (every task has a deadline). <b>Quality</b>: the quality rating on its tasks. <b>Quantity</b>: the share of its tasks that are completed. A KPI's score is the average of what it tracks; a person's overall score is their KPI scores weighted by KPI weight. Link tasks to KPIs when you assign them.</p>
+  ${kpiImportBox()}
+  <div class="bar"><button class="btn primary" data-act="kpiadd">Add a KPI</button></div>
+  ${mem.map(([u,x])=>`<h2 class="sec">${esc(x.name)} <span class="hint">${esc(x.designation)}</span></h2><div class="tblwrap"><table class="team rcards"><thead><tr><th>KPI</th><th>Tracks</th><th>Weight</th><th>Tasks</th><th>Status</th><th></th></tr></thead><tbody>${kpiRowsHtml(u)}</tbody></table></div><div class="bar"><button class="btn" data-act="kpiadd" data-u="${esc(u)}">Add a KPI for ${esc(short(u))}</button></div>`).join("")||'<div class="empty">No team members.</div>'}`;
+}
+/* ----- KPI import: file parsing ----- */
+function csvMatrix(text){
+  const rows=[];let row=[],cur="",q=false;text=text.replace(/^\ufeff/,"");
+  for(let i=0;i<text.length;i++){const c=text[i];
+    if(q){if(c==='"'){if(text[i+1]==='"'){cur+='"';i++}else q=false}else cur+=c}
+    else if(c==='"')q=true;else if(c===","){row.push(cur);cur=""}
+    else if(c==="\n"||c==="\r"){if(c==="\r"&&text[i+1]==="\n")i++;row.push(cur);rows.push(row);row=[];cur=""}
+    else cur+=c}
+  if(cur!==""||row.length){row.push(cur);rows.push(row)}
+  return rows;
+}
+function kpiParse(matrix){
+  const t=x=>String(x==null?"":x).trim(),errors=[],out=new Map();
+  const m=matrix.filter(r=>r.some(c=>t(c)!==""));
+  if(!m.length)return{rows:[],errors:[{row:1,msg:"The file is empty."}]};
+  const hdr=m[0].map(h=>t(h).toLowerCase().replace(/[^a-z]/g,""));
+  const ix=(...n)=>hdr.findIndex(h=>n.includes(h));
+  const c={id:ix("staffid","username","id","staffidusername","pin","employeeid"),name:ix("name","staffname","employeename","fullname"),kpi:ix("kpi","kpiname"),tr:ix("tracks","tracking","measures","tracked"),ti:ix("time"),qn:ix("quantity","qty"),ql:ix("quality"),w:ix("weight","weightage"),d:ix("description","details","notes","note")};
+  if(c.kpi<0)return{rows:[],errors:[{row:1,msg:'No "KPI" column found in the first row.'}]};
+  if(c.id<0&&c.name<0)return{rows:[],errors:[{row:1,msg:'No "Staff ID" column found in the first row.'}]};
+  if(c.tr<0&&c.ti<0&&c.qn<0&&c.ql<0)return{rows:[],errors:[{row:1,msg:'No "Tracks" column found. Add one listing time, quantity and/or quality.'}]};
+  const people=Object.entries(CFG.users).filter(([,u])=>u.member);
+  const z=s=>s.replace(/^0+/,""),yes=v=>/^(y|yes|true|1|x|✓|✔)$/i.test(t(v));
+  m.slice(1).forEach((r,i)=>{
+    const row=i+2,idv=c.id>=0?t(r[c.id]):"",nmv=c.name>=0?t(r[c.name]).toLowerCase():"",name=t(r[c.kpi]);
+    let who=null;
+    if(idv){const a=people.find(([k])=>k.toLowerCase()===idv.toLowerCase())||people.find(([k])=>z(k.toLowerCase())===z(idv.toLowerCase()));if(a)who=a[0]}
+    if(!who&&nmv){const a=people.filter(([,u])=>u.name.toLowerCase()===nmv);if(a.length===1)who=a[0][0]}
+    if(!who)return errors.push({row,msg:`No team member found for "${idv||nmv||"(blank)"}".`});
+    if(!name)return errors.push({row,msg:"The KPI name is blank."});
+    let time=false,quantity=false,quality=false;
+    if(c.tr>=0&&t(r[c.tr])){const s=t(r[c.tr]).toLowerCase();time=/time|deadline|timel/.test(s);quantity=/quant|count|volume|complet|number/.test(s);quality=/qual/.test(s)}
+    if(c.ti>=0&&yes(r[c.ti]))time=true;if(c.qn>=0&&yes(r[c.qn]))quantity=true;if(c.ql>=0&&yes(r[c.ql]))quality=true;
+    if(!time&&!quantity&&!quality)return errors.push({row,msg:`"${name}": say what it tracks (time, quantity, quality).`});
+    let weight=1;if(c.w>=0&&t(r[c.w])!==""){weight=Number(t(r[c.w]).replace(/%$/,""));if(!(weight>0))return errors.push({row,msg:`"${name}": the weight must be a number above 0.`})}
+    out.set(who+"|"+name.toLowerCase(),{owner:who,name,desc:c.d>=0?t(r[c.d]):"",time,quantity,quality,weight});
+  });
+  const rows=[...out.values()];
+  rows.forEach(k=>{k.exists=db.kpis.some(x=>x.owner===k.owner&&x.name.toLowerCase()===k.name.toLowerCase())});
+  return{rows,errors,newN:rows.filter(k=>!k.exists).length,updN:rows.filter(k=>k.exists).length};
+}
+const KPI_TEMPLATE='\ufeffStaff ID,Name,KPI,Tracks,Weight,Description\r\n0000000001,Example Person,Recruitment turnaround,"Time, Quantity",40,Positions filled within the target time\r\n0000000001,Example Person,Quality of shortlists,"Quality, Time",30,\r\n0000000001,Example Person,Monthly HR report,Time,30,\r\n';
+function kpiModal(k,u){
+  const m=modal(`<h2>${k?"Edit KPI":"Add a KPI"}</h2><form id="kpiForm" style="display:grid;gap:10px">
+  <label for="kp_u">Person<select id="kp_u"${k?" disabled":""}>${members().map(([x,y])=>`<option value="${esc(x)}"${(k?k.owner:u)===x?" selected":""}>${esc(y.name)}</option>`).join("")}</select></label>
+  <label for="kp_n">KPI name<input id="kp_n" type="text" required value="${esc(k?k.name:"")}"></label>
+  <label for="kp_d">Description (optional)<textarea id="kp_d">${esc(k?k.desc:"")}</textarea></label>
+  <fieldset class="pick"><legend>What it tracks</legend>
+  <label class="sw"><input id="kp_t" type="checkbox"${!k||k.time?" checked":""}> Time: how quickly its tasks are done</label>
+  <label class="sw"><input id="kp_q" type="checkbox"${k&&k.quantity?" checked":""}> Quantity: share of its tasks completed</label>
+  <label class="sw"><input id="kp_l" type="checkbox"${k&&k.quality?" checked":""}> Quality: the quality rating on its tasks</label></fieldset>
+  <div class="two"><label for="kp_w">Weight<input id="kp_w" type="number" min="0.1" step="0.1" value="${k?k.weight:1}"></label>
+  <label class="sw" for="kp_a"><input id="kp_a" type="checkbox"${!k||k.active?" checked":""}> Active</label></div>
+  <div class="err" id="kperr"></div><div class="mact"><button class="btn" type="button" data-m="no">Cancel</button><button class="btn primary" type="submit">Save KPI</button></div></form>`);
+  m.addEventListener("click",e=>{if(e.target.closest("[data-m=no]")||e.target.classList.contains("mscrim"))closeModal()});
+  m.addEventListener("submit",async e=>{
+    e.preventDefault();
+    const name=val("kp_n").trim(),w=+val("kp_w"),time=document.getElementById("kp_t").checked,quantity=document.getElementById("kp_q").checked,quality=document.getElementById("kp_l").checked;
+    if(!name)return setErr("kperr","Enter a name for the KPI.");
+    if(!(w>0))return setErr("kperr","The weight must be above 0.");
+    if(!time&&!quantity&&!quality)return setErr("kperr","Choose at least one thing it tracks.");
+    const owner=k?k.owner:val("kp_u");
+    if(!k&&db.kpis.some(x=>x.owner===owner&&x.name.toLowerCase()===name.toLowerCase()))return setErr("kperr","This person already has a KPI with that name.");
+    try{await api.saveKpi({id:k&&k.id,owner,name,desc:val("kp_d").trim(),time,quantity,quality,weight:w,active:document.getElementById("kp_a").checked});closeModal();await api.loadAll();render();pow("KPI saved")}
+    catch(err){setErr("kperr",err.message||"Could not save. Try again.")}
+  });
+  const f=document.getElementById("kp_n");if(f)f.focus();
 }
 </script>

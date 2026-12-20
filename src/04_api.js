@@ -30,7 +30,7 @@ const api={
   },
   async logout(){await sb.auth.signOut();ME=null},
   async loadAll(){
-    const [pr,tk,as,rt,ms,ex,tm,am,ar,st,fb,rs,pq,rc,tr,dr]=await Promise.all([
+    const [pr,tk,as,rt,ms,ex,tm,am,ar,st,fb,rs,pq,rc,tr,dr,kr,ak]=await Promise.all([
       sb.from("profiles").select("*"),
       sb.from("tasks").select("*"),
       sb.from("task_assignments").select("*"),
@@ -46,13 +46,18 @@ const api={
       sb.rpc("task_prereqs"),
       sb.from("task_recurrences").select("*"),
       sb.from("teams").select("*"),
-      sb.from("task_decisions").select("*")
+      sb.from("task_decisions").select("*"),
+      sb.from("kpis").select("*"),
+      sb.from("assignment_kpis").select("*")
     ]);
     const profiles=ck(pr),tasks=ck(tk),asg=ck(as),ratings=ck(rt),msgs=ck(ms),exts=ck(ex),team=ck(tm)||[],amRows=ck(am)||[],arRows=ck(ar)||[],fbRows=ck(fb)||[],stRows=ck(rs)||[],pqRows=ck(pq)||[],rcRows=ck(rc)||[],teamRows=ck(tr)||[],decRows=ck(dr)||[];
+    const kpiRows=kr.error?[]:(kr.data||[]),akRows=ak.error?[]:(ak.data||[]);   // empty until 008 has been run
     applySettings(ck(st)||[]);
     CFG.users={};
     for(const k in uidName)delete uidName[k];
     profiles.forEach(p=>{CFG.users[p.username]={id:p.id,name:p.full_name,role:p.role,member:!!p.is_member,designation:p.designation||"",staffId:p.staff_id||p.username,pwChanged:!!p.pw_changed,team:p.team_id||null};uidName[p.id]=p.username});
+    db.kpis=kpiRows.filter(k=>uidName[k.owner_id]).map(k=>({id:k.id,owner:uidName[k.owner_id],name:k.name,desc:k.description||"",quantity:!!k.tracks_quantity,quality:!!k.tracks_quality,time:k.tracks_time!==false,weight:+k.weight||1,active:k.active!==false}))
+      .sort((a,b)=>a.owner.localeCompare(b.owner)||a.name.localeCompare(b.name));
     const me=profiles.find(p=>p.id===ME.id);
     if(!me)throw new Error("No profile found for this account. Ask the administrator to check your account.");
     ME.username=me.username;ME.pwChanged=!!me.pw_changed;
@@ -66,7 +71,7 @@ const api={
     db.taskTitle=Object.fromEntries(tasks.map(t=>[t.id,t.title]));
     const all=tasks.filter(t=>!t.team_id||t.team_id===VT).map(t=>{const o={id:t.id,teamId:t.team_id||null,proposed:t.proposed||null,hidden:!!t.proposer_hidden,title:t.title,desc:t.description,priority:t.priority,amount:t.amount,unit:t.unit,
       createdBy:t.created_by?(uidName[t.created_by]||"?"):null,proposedBy:t.proposed_by?(uidName[t.proposed_by]||"?"):null,proposal:t.proposal,
-      declineReason:t.decline_reason||"",createdAt:Date.parse(t.created_at),deletedAt:t.deleted_at?Date.parse(t.deleted_at):null,
+      kpiIds:t.kpi_ids||[],declineReason:t.decline_reason||"",createdAt:Date.parse(t.created_at),deletedAt:t.deleted_at?Date.parse(t.deleted_at):null,
       deletedBy:t.deleted_by?(uidName[t.deleted_by]||"?"):null,recurrenceId:t.recurrence_id||null,
       after:pqRows.filter(p=>p.task_id===t.id).map(p=>({id:p.depends_on,title:p.title,done:!!p.done})),items:[]};tById[t.id]=o;return o});
     asg.forEach(a=>{
@@ -76,7 +81,7 @@ const api={
       t.items.push({id:a.id,taskId:t.id,title:t.title,desc:t.desc,priority:t.priority,amount:t.amount,unit:t.unit,
         assignee:uidName[a.assignee_id]||"?",qualityOn:a.quality_on,startAt:Date.parse(a.start_at),deadlineAt:Date.parse(a.deadline_at),
         origDeadlineAt:a.orig_deadline_at?Date.parse(a.orig_deadline_at):null,
-        blocked:!!a.blocked,status:a.status,submittedAt:a.submitted_at?Date.parse(a.submitted_at):null,submitNote:a.submit_note||"",revisions:a.revisions,
+        kpis:akRows.filter(x=>x.assignment_id===a.id).map(x=>x.kpi_id),blocked:!!a.blocked,status:a.status,submittedAt:a.submitted_at?Date.parse(a.submitted_at):null,submitNote:a.submit_note||"",revisions:a.revisions,
         extensions:exts.filter(e=>e.assignment_id===a.id),
         messages:msgs.filter(m=>m.assignment_id===a.id).map(m=>({text:m.body,at:Date.parse(m.created_at)})),
         ratings:rs.length?Object.fromEntries(rs.map(r=>[r.criterion,r.score])):null,team:others});
@@ -125,17 +130,35 @@ const api={
     const after=t.after||[];
     if(after.length)ck(await sb.from("task_deps").insert(after.map(d=>({task_id:id,depends_on:d}))));
     const blocked=after.some(d=>{const x=db.allTasks.find(z=>z.id===d);return x&&!(x.items.length&&x.items.every(isAccepted))});
-    await api._assign(id,t.assignees,t.qualityOn,t.amount,t.unit,blocked);
+    await api._assign(id,t.assignees,t.qualityOn,t.amount,t.unit,blocked,t.kpis);
     if(t.recur){
       const next=addPeriod(todayStr(),t.recur.every,t.recur.unit);
       ck(await sb.from("task_recurrences").insert({template_task:id,every:t.recur.every,unit:t.recur.unit,next_on:next,ends_on:t.recur.ends||null}));
     }
     return id;
   },
-  async _assign(taskId,usernames,qualityOn,amount,unit,blocked){
+  /* kpiMap: {username: [kpi ids]}, the KPIs each person's assignment counts toward. */
+  async _assign(taskId,usernames,qualityOn,amount,unit,blocked,kpiMap){
     const start=Date.now(),dl=calcDeadline(start,amount,unit);
-    const rows=usernames.map(u=>({task_id:taskId,assignee_id:CFG.users[u].id,quality_on:qualityOn,start_at:iso(start),deadline_at:iso(dl),blocked:!!blocked}));
+    const rows=usernames.map(u=>({id:newId(),task_id:taskId,assignee_id:CFG.users[u].id,quality_on:qualityOn,start_at:iso(start),deadline_at:iso(dl),blocked:!!blocked}));
     ck(await sb.from("task_assignments").insert(rows));
+    const links=[];
+    usernames.forEach((u,i)=>((kpiMap&&kpiMap[u])||[]).forEach(k=>links.push({assignment_id:rows[i].id,kpi_id:k})));
+    if(links.length)ck(await sb.from("assignment_kpis").insert(links));
+  },
+  async setItemKpis(assignmentId,ids){
+    ck(await sb.from("assignment_kpis").delete().eq("assignment_id",assignmentId));
+    if(ids.length)ck(await sb.from("assignment_kpis").insert(ids.map(k=>({assignment_id:assignmentId,kpi_id:k}))));
+  },
+  async saveKpi(k){
+    const row={owner_id:CFG.users[k.owner].id,name:k.name,description:k.desc||"",tracks_quantity:!!k.quantity,tracks_quality:!!k.quality,tracks_time:!!k.time,weight:k.weight,active:k.active!==false};
+    if(k.id)ck(await sb.from("kpis").update(row).eq("id",k.id));else ck(await sb.from("kpis").insert(row));
+  },
+  async deleteKpi(id){ck(await sb.from("kpis").delete().eq("id",id))},
+  /* Import: adds new KPIs and updates the ones that already exist for the same person and name. */
+  async importKpis(rows){
+    const out=rows.map(k=>({owner_id:CFG.users[k.owner].id,name:k.name,description:k.desc||"",tracks_quantity:!!k.quantity,tracks_quality:!!k.quality,tracks_time:!!k.time,weight:k.weight,active:true}));
+    for(let i=0;i<out.length;i+=200)ck(await sb.from("kpis").upsert(out.slice(i,i+200),{onConflict:"owner_id,name"}));
   },
   /* Waiting tasks start when everything they depend on is accepted. */
   async sweepBlocked(){
@@ -161,7 +184,7 @@ const api={
       if(!won)continue;
       const id=newId();
       ck(await sb.from("tasks").insert({id,title:tpl.title,description:tpl.desc,created_by:ME.id,team_id:tpl.teamId||VT,priority:tpl.priority,amount:tpl.amount,unit:tpl.unit,recurrence_id:r.id}));
-      await api._assign(id,tpl.items.map(i=>i.assignee),tpl.items[0]?tpl.items[0].qualityOn:false,tpl.amount,tpl.unit,false);
+      await api._assign(id,tpl.items.map(i=>i.assignee),tpl.items[0]?tpl.items[0].qualityOn:false,tpl.amount,tpl.unit,false,Object.fromEntries(tpl.items.map(i=>[i.assignee,i.kpis||[]])));
       made++;
     }
     return made>0;
@@ -174,13 +197,13 @@ const api={
   async saveSetting(key,value){ck(await sb.from("app_settings").upsert({key,value,updated_at:iso(Date.now()),updated_by:ME.id}))},
   async exportAll(){
     const out={exportedAt:new Date().toISOString(),by:ME.username};
-    for(const tb of["teams","task_decisions","profiles","tasks","task_assignments","quality_ratings","task_messages","task_extensions","task_deps","task_recurrences","assessments","assessment_ratings","assessment_feedback","app_settings","activity_log"]){
+    for(const tb of["teams","task_decisions","kpis","assignment_kpis","profiles","tasks","task_assignments","quality_ratings","task_messages","task_extensions","task_deps","task_recurrences","assessments","assessment_ratings","assessment_feedback","app_settings","activity_log"]){
       const r=await sb.from(tb).select("*");out[tb]=r.error?{error:r.error.message}:r.data;
     }
     return out;
   },
   async propose(t){
-    ck(await sb.from("tasks").insert({id:newId(),title:t.title,description:t.desc,proposed_by:ME.id,proposal:"pending",amount:t.amount,unit:t.unit}));
+    ck(await sb.from("tasks").insert({id:newId(),title:t.title,description:t.desc,proposed_by:ME.id,proposal:"pending",amount:t.amount,unit:t.unit,kpi_ids:t.kpiIds||[]}));
   },
   async withdraw(taskId){ck(await sb.from("tasks").delete().eq("id",taskId))},
   async approve(task,f){
@@ -188,7 +211,7 @@ const api={
     const after=f.after||[];
     if(after.length)ck(await sb.from("task_deps").insert(after.map(d=>({task_id:task.id,depends_on:d}))));
     const blocked=after.some(d=>{const x=db.allTasks.find(z=>z.id===d);return x&&!(x.items.length&&x.items.every(isAccepted))});
-    await api._assign(task.id,f.assignees,f.qualityOn,f.amount,f.unit,blocked);
+    await api._assign(task.id,f.assignees,f.qualityOn,f.amount,f.unit,blocked,f.kpis);
   },
   async decline(task,reason){ck(await sb.rpc("decide_task",{p_task:task.id,p_outcome:"rejected",p_reason:reason}))},
   async resubmit(task,t){ck(await sb.rpc("resubmit_task",{p_task:task.id,p_title:t.title,p_desc:t.desc,p_amount:t.amount,p_unit:t.unit}))},

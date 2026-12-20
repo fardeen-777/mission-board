@@ -8,7 +8,7 @@ const P=[
  {id:'u6',username:'freya',full_name:'Freya',role:'supervisor',is_member:false,designation:'Test supervisor',staff_id:'freya',pw_changed:true,team_id:'t2'},
  {id:'u7',username:'loki',full_name:'Loki',role:'member',is_member:true,designation:'Test member',staff_id:'loki',pw_changed:true,team_id:'t2'},
  {id:'u8',username:'hulk',full_name:'Hulk',role:'member',is_member:true,designation:'Test member',staff_id:'hulk',pw_changed:true,team_id:'t2'}];
-const T={teams:[{id:'t1',name:'HRM'},{id:'t2',name:'Asgard'}],task_decisions:[],profiles:P,tasks:[],task_assignments:[],quality_ratings:[],task_messages:[],task_extensions:[],assessments:[],assessment_ratings:[],activity_log:[],app_settings:[{key:'approval',value:{days:3}},{key:'work',value:{on:true,weekend:[5,6],start:8,end:17,lunchStart:13,lunchHours:1,holidays:[{d:'2026-12-16',n:'Victory Day'}]}},{key:'monthly',value:{enabled:false,tasks:50,soft:50}},{key:'window',value:{enabled:false,open:1,close:7}}],assessment_feedback:[],task_deps:[],task_recurrences:[]};
+const T={kpis:[],assignment_kpis:[],teams:[{id:'t1',name:'HRM'},{id:'t2',name:'Asgard'}],task_decisions:[],profiles:P,tasks:[],task_assignments:[],quality_ratings:[],task_messages:[],task_extensions:[],assessments:[],assessment_ratings:[],activity_log:[],app_settings:[{key:'approval',value:{days:3}},{key:'work',value:{on:true,weekend:[5,6],start:8,end:17,lunchStart:13,lunchHours:1,holidays:[{d:'2026-12-16',n:'Victory Day'}]}},{key:'monthly',value:{enabled:false,tasks:50,soft:50}},{key:'window',value:{enabled:false,open:1,close:7}}],assessment_feedback:[],task_deps:[],task_recurrences:[]};
 let me=null,n=0;
 const log=window.__log=[];
 const meP=()=>P.find(p=>p.id===me);
@@ -34,6 +34,8 @@ function visible(t,r){ if(!me)return false;
  if(t==='app_settings'||t==='teams')return true;
  if(t==='task_decisions')return r.proposer===me||(sup()&&r.team_id===tm());
  if(t==='task_recurrences')return sup()&&taskTeam(r.template_task)===tm();
+ if(t==='kpis')return r.owner_id===me||(sup()&&teamOf(r.owner_id)===tm());
+ if(t==='assignment_kpis'){const k=T.kpis.find(x=>x.id===r.kpi_id);return !!k&&(k.owner_id===me||(sup()&&teamOf(k.owner_id)===tm()))}
  if(t==='task_deps')return !taskDel(r.task_id)&&((sup()&&taskTeam(r.task_id)===tm())||myTasks().has(r.task_id));
  if(t==='assessment_feedback'){const a=T.assessments.find(x=>x.id===r.assessment_id);return !!a&&!a.deleted_at&&((sup()&&teamOf(a.employee_id)===tm())||(a.employee_id===me&&allSigned(a.id)))}
  if(t==='tasks')return (sup()&&r.team_id===tm())||(!r.deleted_at&&(myTasks().has(r.id)||r.proposed_by===me));
@@ -67,11 +69,12 @@ function builder(t){const st={f:[],op:'select'};
      if(t==='task_assignments'&&st.p.status)act(st.p.status==='completed'?'accepted':'status','Status now '+st.p.status,{task_id:r.task_id,assignment_id:r.id,subject_id:r.assignee_id})});
    return{data:null,error:null}}
   if(st.op==='delete'){const keep=[],gone=[];tb.forEach(r=>(st.f.every(f=>f(r))&&canWrite(t,'delete',r)?gone:keep).push(r));T[t]=keep;
+   if(t==='kpis')gone.forEach(g=>{T.assignment_kpis=T.assignment_kpis.filter(a=>a.kpi_id!==g.id)});
    if(t==='tasks')gone.forEach(g=>{T.task_assignments=T.task_assignments.filter(a=>a.task_id!==g.id);T.task_decisions=T.task_decisions.filter(d=>d.task_id!==g.id)});
    if(t==='assessments')gone.forEach(g=>{T.assessment_ratings=T.assessment_ratings.filter(a=>a.assessment_id!==g.id)});
    return{data:null,error:null}}
   if(st.op==='upsert'){const keys=(st.o&&st.o.onConflict||(t==='app_settings'?'key':'assignment_id,criterion')).split(',');
-   for(const p of [].concat(st.p)){if(!canWrite(t,'update',p))return{data:null,error:{message:'new row violates row-level security policy for table "'+t+'"'}};const e=tb.find(r=>keys.every(k=>r[k]===p[k]));if(e)Object.assign(e,p);else tb.push({...p})}
+   for(const p of [].concat(st.p)){if(!canWrite(t,'update',p))return{data:null,error:{message:'new row violates row-level security policy for table "'+t+'"'}};const e=tb.find(r=>keys.every(k=>r[k]===p[k]));if(e)Object.assign(e,p);else tb.push({id:'id'+(++n),...p})}
    return{data:null,error:null}}}
  return b}
 const okScores=sc=>!Object.entries(sc||{}).some(([k,v])=>!(/^([1-9]|10)$/.test(k))||!Number.isInteger(v)||v<0||v>6);
