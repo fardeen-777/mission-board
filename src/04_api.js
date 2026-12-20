@@ -56,7 +56,7 @@ const api={
     CFG.users={};
     for(const k in uidName)delete uidName[k];
     profiles.forEach(p=>{CFG.users[p.username]={id:p.id,name:p.full_name,role:p.role,member:!!p.is_member,designation:p.designation||"",staffId:p.staff_id||p.username,pwChanged:!!p.pw_changed,team:p.team_id||null};uidName[p.id]=p.username});
-    db.kpis=kpiRows.filter(k=>uidName[k.owner_id]).map(k=>({id:k.id,owner:uidName[k.owner_id],name:k.name,desc:k.description||"",quantity:!!k.tracks_quantity,quality:!!k.tracks_quality,time:k.tracks_time!==false,weight:+k.weight||1,active:k.active!==false}))
+    db.kpis=kpiRows.filter(k=>uidName[k.owner_id]).map(k=>({id:k.id,owner:uidName[k.owner_id],name:k.name,desc:k.description||"",quantity:!!k.tracks_quantity,quality:!!k.tracks_quality,time:k.tracks_time!==false,weight:+k.weight||1,active:k.active!==false,parent:k.parent_id||null}))
       .sort((a,b)=>a.owner.localeCompare(b.owner)||a.name.localeCompare(b.name));
     const me=profiles.find(p=>p.id===ME.id);
     if(!me)throw new Error("No profile found for this account. Ask the administrator to check your account.");
@@ -151,7 +151,7 @@ const api={
     if(ids.length)ck(await sb.from("assignment_kpis").insert(ids.map(k=>({assignment_id:assignmentId,kpi_id:k}))));
   },
   async saveKpi(k){
-    const row={owner_id:CFG.users[k.owner].id,name:k.name,description:k.desc||"",tracks_quantity:!!k.quantity,tracks_quality:!!k.quality,tracks_time:!!k.time,weight:k.weight,active:k.active!==false};
+    const row={owner_id:CFG.users[k.owner].id,name:k.name,description:k.desc||"",tracks_quantity:!!k.quantity,tracks_quality:!!k.quality,tracks_time:!!k.time,weight:k.weight,active:k.active!==false,parent_id:k.parent||null};
     if(k.id)ck(await sb.from("kpis").update(row).eq("id",k.id));else ck(await sb.from("kpis").insert(row));
   },
   async deleteKpi(id){ck(await sb.from("kpis").delete().eq("id",id))},
@@ -159,6 +159,15 @@ const api={
   async importKpis(rows){
     const out=rows.map(k=>({owner_id:CFG.users[k.owner].id,name:k.name,description:k.desc||"",tracks_quantity:!!k.quantity,tracks_quality:!!k.quality,tracks_time:!!k.time,weight:k.weight,active:true}));
     for(let i=0;i<out.length;i+=200)ck(await sb.from("kpis").upsert(out.slice(i,i+200),{onConflict:"owner_id,name"}));
+    // "Feeds" column: point each KPI at the supervisor KPI it feeds (looked up after the rows exist)
+    const feeding=rows.filter(k=>k.feeds);
+    if(feeding.length){
+      const all=ck(await sb.from("kpis").select("id,owner_id,name")),key=(o,n)=>o+"|"+n.toLowerCase(),byKey=new Map(all.map(x=>[key(x.owner_id,x.name),x.id]));
+      for(const k of feeding){
+        const id=byKey.get(key(CFG.users[k.owner].id,k.name)),pid=byKey.get(key(CFG.users[k.feeds.owner].id,k.feeds.name));
+        if(id&&pid)ck(await sb.from("kpis").update({parent_id:pid}).eq("id",id));
+      }
+    }
   },
   /* Waiting tasks start when everything they depend on is accepted. */
   async sweepBlocked(){

@@ -80,7 +80,18 @@ function requestRow(t,showWho){
 }
 const kpisOf=u=>db.kpis.filter(k=>k.owner===u&&k.active);
 const scoresFor=(items,now,u)=>memberScores(items,now,kpisOf(u));
-const kpiTracks=k=>[k.time?"Time":"",k.quantity?"Quantity":"",k.quality?"Quality":""].filter(Boolean).join(", ")||"Nothing";
+const itemsOfUser=u=>db.items.filter(i=>i.assignee===u);
+/* Supervisor KPI: score = average of the scores of the KPIs that feed it, weighted by their weights. */
+function rollupOf(sk){
+  const now=Date.now(),parts=[];
+  db.kpis.filter(k=>k.parent===sk.id&&k.active).forEach(k=>{
+    const sc=scoresFor(itemsOfUser(k.owner),now,k.owner),r=(sc.kpiRows||[]).find(x=>x.k.id===k.id);
+    parts.push({owner:k.owner,name:k.name,weight:k.weight,score:r?r.score:null});
+  });
+  return{k:sk,parts,score:wavg(parts.filter(p=>p.score!==null).map(p=>[p.score,p.weight]))};
+}
+const isSupKpi=k=>{const u=CFG.users[k.owner];return !!u&&!u.member&&(u.role==="supervisor"||u.role==="superadmin")};
+const kpiTracks=k=>isSupKpi(k)?"Team result":[k.time?"Time":"",k.quantity?"Quantity":"",k.quality?"Quality":""].filter(Boolean).join(", ")||"Nothing";
 function kpiTable(sc){
   if(!sc.kpiRows)return "";
   const tw=sc.kpiRows.reduce((a,r)=>a+r.k.weight,0);

@@ -311,6 +311,37 @@ with sync_playwright() as p:
     # remove a KPI
     nav('KPIs'); pg.click('tr:has-text("Hand made") button[data-act=kpidel]'); pg.wait_for_selector('#modal .mbox'); pg.click('#modal [data-m=yes]'); toast()
     ok('KPI removed',pg.locator('tr:has-text("Hand made")').count()==0)
+    # ================= KPIs feeding a supervisor KPI =================
+    csv3=b'Staff ID,KPI,Tracks,Weight,Feeds\nodin,Team delivery,,50,\nodin,Team quality,,50,\nthor,Plans,"Time, Quality",70,Team delivery\nthor,Reports,Time,40,Team quality\nthor,Bad feed,Time,1,Nope\n'
+    nav('KPIs'); pg.set_input_files('#kpifile',files=[{'name':'feeds.csv','mimeType':'text/csv','buffer':csv3}]); pg.wait_for_selector('button[data-act=kpiimport]')
+    txt=pg.inner_text('.box:has(#kpifile)'); ok('feeds import: supervisor rows need no Tracks, bad Feeds name skipped','4 KPIs ready for 2 people (2 new, 2 to update)' in txt and 'no supervisor KPI named "Nope"' in txt)
+    pg.click('button[data-act=kpiimport]'); toast()
+    ok('Team KPI results box appears for the supervisor',pg.locator('h2.sec:has-text("team KPI results")').count()==1)
+    ok('supervisor KPI lists what feeds it',pg.locator('tr:has-text("Team delivery") td[data-l="Fed by"]:has-text("Thor: Plans")').count()==1 and pg.locator('tr:has-text("Team quality") td[data-l="Fed by"]:has-text("Thor: Reports")').count()==1)
+    ok('supervisor KPI shows Team result, not tracking flags',pg.locator('tr:has-text("Team delivery") td[data-l=Tracks]:has-text("Team result")').count()>=1)
+    ok('member KPI row shows what it feeds',pg.locator('tr:has-text("Plans") td[data-l=Feeds]').first.inner_text()=='Team delivery')
+    # end to end: thor submits the task linked to Plans, tony accepts with 5s
+    logout(); login('thor','MyNewPass#77',later=False); pg.click('.row:has-text("Member KPI request")'); pg.click('button:has-text("Submit for review")'); toast(); logout()
+    login('tony'); nav('Tasks'); pg.click('.row:has-text("Member KPI request")')
+    pg.locator('.drawer input[name^="r_"][value="5"]').evaluate_all("els=>els.forEach(e=>e.click())"); pg.click('button[data-act=accept] >> nth=0'); toast()
+    r=pg.evaluate("""()=>{const sc=scoresFor(itemsOfUser('thor'),Date.now(),'thor'),p=sc.kpiRows.find(x=>x.k.name==='Plans');const sk=db.kpis.find(k=>k.name==='Team delivery'&&k.owner==='odin');return {q:p.quality,t:p.time,s:p.score,roll:rollupOf(sk).score,other:sc.otherN}}""")
+    ok('accepted task scores the KPI: quality 5, time 6, KPI score 5.5',r['q']==5 and r['t']==6 and abs(r['s']-5.5)<1e-9)
+    ok('Odin KPI takes the score of the KPI feeding it',abs(r['roll']-5.5)<1e-9)
+    nav('KPIs'); ok('score shown in the team KPI table',pg.locator('tr:has-text("Team delivery") td[data-l=Score]').first.inner_text().strip()=='5.5')
+    # the real Asgard file parses cleanly
+    if os.path.exists(XL) and os.path.exists('/tmp/out/Asgard_KPIs_v1.0.xlsx'):
+        import base64
+        b64=base64.b64encode(open('/tmp/out/Asgard_KPIs_v1.0.xlsx','rb').read()).decode()
+        res_=pg.evaluate("""async b64=>{const keep=JSON.parse(JSON.stringify(CFG.users)),keepK=db.kpis;
+          const team=Object.values(CFG.users)[0].team;CFG.users={};db.kpis=[];
+          [['odin','supervisor',false],['thor','member',true],['loki','member',true],['hella','member',true],['hulk','member',true]].forEach(([u,r,m])=>CFG.users[u]={id:u,name:u,role:r,member:m,team});
+          const bin=Uint8Array.from(atob(b64),c=>c.charCodeAt(0)),wb=XLSX.read(bin,{type:'array'});
+          const mx=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{header:1,raw:false,defval:''});
+          const out=kpiParse(mx);CFG.users=keep;db.kpis=keepK;
+          return {n:out.rows.length,err:out.errors.length,fed:out.rows.filter(r=>r.feeds).length,sup:out.rows.filter(r=>r.owner==='odin').length,w:['thor','loki','hella','hulk'].map(u=>out.rows.filter(r=>r.owner===u).reduce((a,r)=>a+r.weight,0))}}""",b64)
+        ok('Asgard KPI file: 20 rows, no errors, 16 feed Odin KPIs',res_['n']==20 and res_['err']==0 and res_['fed']==16 and res_['sup']==4)
+        ok('Asgard KPI file: each member weights add to 100',res_['w']==[100,100,100,100])
+    logout(); login('tony')
     # a person without KPIs behaves as before
     nav('Tasks'); pg.click('text=New task'); pg.check('input[name=as][value=tony]')
     ok('person without KPIs: picker says other work',pg.locator('#kpibox:has-text("has no KPIs yet")').count()==1)
